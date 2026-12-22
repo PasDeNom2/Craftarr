@@ -71,4 +71,4 @@ function start() {
 }
 function stop() { clearInterval(timer); timer = null; }
 
-module.exports = { start, stop, setIo, _internals: { isLooping, history, WINDOW_MS, MAX_RESTARTS } };
+module.exports = { start, stop, setIo, _internals: { isLooping, history, MAX_RESTARTS } };

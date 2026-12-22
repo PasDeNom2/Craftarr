@@ -44,7 +44,7 @@
 
 /**
  * Erreur HTTP enrichie d'un statut optionnel et d'un indicateur d'exposition du message.
- * @typedef {Error & { status?: number, statusCode?: number, expose?: boolean }} HttpError
+ * @typedef {Error & { status?: number, statusCode?: number, expose?: boolean, code?: string, isAxiosError?: boolean, response?: { status?: number }, config?: { baseURL?: string, url?: string } }} HttpError
  */
 
 module.exports = {};

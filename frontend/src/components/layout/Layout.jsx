@@ -20,15 +20,9 @@ export default function Layout() {
   tRef.current = t;
 
   useEffect(() => {
-    // Merge les serveurs reçus avec le store existant pour ne jamais effacer les
-    // serveurs déjà présents en cas de réponse partielle ou d'erreur réseau transitoire.
-    function mergeServers(fresh) {
-      if (!Array.isArray(fresh) || fresh.length === 0) return;
-      setServers(fresh);
-    }
-
+    // En cas d'erreur réseau, la liste affichée est conservée
     function refreshServers() {
-      getServers().then(mergeServers).catch(console.error);
+      getServers().then(setServers).catch(console.error);
     }
 
     refreshServers();
@@ -93,7 +87,7 @@ export default function Layout() {
   }, [setServers, updateServer, addServer, qc]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-bg">
+    <div className="flex h-screen h-dvh overflow-hidden bg-bg">
       <Sidebar />
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <ConnectionBanner />

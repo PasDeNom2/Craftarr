@@ -46,9 +46,18 @@ jobs:
       - run: npm run build
 
   docker:
-    name: Images Docker
+    name: Docker — installation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t craftarr-backend:ci backend
-      - run: docker build -t craftarr-frontend:ci frontend
+      - name: Installation complète avec setup.sh
+        run: ./setup.sh
+      - name: L'interface et l'API répondent
+        run: |
+          curl -fsS http://localhost:1024/ | grep -qi craftarr
+          curl -fsS http://localhost:1024/api/health
+          curl -fsS http://localhost:1024/api/auth/setup-needed | grep -q '"needed":true'
+      - name: Relancer setup.sh ne casse rien
+        run: ./setup.sh
+      - if: failure()
+        run: docker compose logs

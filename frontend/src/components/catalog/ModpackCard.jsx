@@ -2,12 +2,7 @@ import React, { useState } from 'react';
 import SourceBadge from '../ui/SourceBadge';
 import { useI18n } from '../../i18n';
 import { Download, Server, Package } from 'lucide-react';
-
-function formatCount(n) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(0)}k`;
-  return String(n);
-}
+import { formatCount } from '../../utils/format';
 
 function Thumb({ modpack }) {
   const [failed, setFailed] = useState(false);

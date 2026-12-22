@@ -56,6 +56,7 @@ function formatServer(row) {
     pregen_enabled: !!row.pregen_enabled,
     pregen_pause_players: row.pregen_pause_players !== 0,
     pregen_worlds: require('../../services/pregen').worldsOf(row),
+    has_icon: fs.existsSync(path.join(DATA_PATH, 'servers', row.id, 'server', 'server-icon.png')),
     ...require('../../services/extensions').decorate(row),
   };
 }
@@ -95,9 +96,9 @@ function mapDockerStatus(dockerStatus, currentStatus) {
   if (['installing', 'updating', 'starting'].includes(currentStatus)) return currentStatus;
   switch (dockerStatus) {
     case 'running': return 'running';
+    // Un serveur en erreur le reste : repasser « arrêté » masquait le crash et bloquait la réinstallation
     case 'exited':
-    case 'stopped': return 'stopped';
-    case 'removed': return 'stopped';
+    case 'removed': return currentStatus === 'error' ? 'error' : 'stopped';
     default: return currentStatus;
   }
 }

@@ -12,6 +12,7 @@ import {
 import { getMe } from '../../../services/api';
 import { useAuthStore } from '../../../store';
 import { useI18n } from '../../../i18n';
+import { copyText } from '../../../utils/clipboard';
 
 export const section = {
   id: 'two-factor',
@@ -91,15 +92,15 @@ export default function TwoFactorSettingsSection() {
 
   const enabled = !!status?.enabled;
 
-  async function copyText(text, markSecret = false) {
+  async function copy(text, markSecret = false) {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       if (markSecret) {
         setCopiedSecret(true);
         setTimeout(() => setCopiedSecret(false), 1800);
       }
       toast.success(t('accounts.twoFactor.copied'));
-    } catch {}
+    } catch { toast.error(t('common.error')); }
   }
 
   return (
@@ -124,7 +125,7 @@ export default function TwoFactorSettingsSection() {
 
       {/* Affichage unique des codes de secours après activation */}
       {recoveryCodes && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
+        <div className="rounded-lg border border-warn/40 bg-warn/5 p-4 space-y-3">
           <div>
             <p className="text-sm font-semibold text-fg">{t('accounts.twoFactor.recoveryTitle')}</p>
             <p className="text-[12.5px] text-fg-2 mt-0.5">{t('accounts.twoFactor.recoveryWarn')}</p>
@@ -140,7 +141,7 @@ export default function TwoFactorSettingsSection() {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => copyText(recoveryCodes.join('\n'))}
+              onClick={() => copy(recoveryCodes.join('\n'))}
             >
               <Copy size={14} /> {t('accounts.twoFactor.copyRecovery')}
             </button>
@@ -181,7 +182,7 @@ export default function TwoFactorSettingsSection() {
                 <button
                   type="button"
                   className="btn-secondary shrink-0"
-                  onClick={() => copyText(setupData.secret, true)}
+                  onClick={() => copy(setupData.secret, true)}
                   aria-label={t('accounts.twoFactor.copySecret')}
                   title={t('accounts.twoFactor.copySecret')}
                 >

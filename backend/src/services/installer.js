@@ -16,7 +16,6 @@ const {
 const { installModrinthModpack, installMrpack } = require('./installer/modrinth');
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
-const HOST_DATA_PATH = process.env.HOST_DATA_PATH || DATA_PATH;
 
 /**
  * Lance le startserver.sh du thin pack dans un container temporaire eclipse-temurin:21-jdk.
@@ -30,13 +29,14 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
 
   fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
 
-  const hostServerDir = serverDir.replace(DATA_PATH, HOST_DATA_PATH);
+  // server/ à l'installation, server.staging/ pendant une mise à jour : même dossier parent
+  const hostServerDir = (await dockerService.hostServerDirOf(server.id)).replace(/server$/, path.basename(serverDir));
   const scriptRelPath = thinScriptDataPath.replace('/data/', '');
   const scriptDir = path.dirname(scriptRelPath);
   const workDir = scriptDir === '.' ? '/data' : `/data/${scriptDir}`;
 
   const cfKey = getCurseForgeKey(); // clé de l'UI, sinon env
-  const env = ['EULA=TRUE'];
+  const env = ['EULA=TRUE', 'HOME=/tmp'];
   if (cfKey) env.push(`CF_API_KEY=${cfKey}`);
 
   const { docker } = dockerService;
@@ -60,6 +60,8 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
     Cmd: ['bash', thinScriptDataPath],
     WorkingDir: workDir,
     Env: env,
+    // Même utilisateur que le backend et itzg : en root, le backend ne pouvait plus modifier ces fichiers
+    User: '1000:1000',
     AttachStdout: true,
     AttachStderr: true,
     HostConfig: {
@@ -83,7 +85,7 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
         if (!line.trim()) continue;
         remember(line);
         emit(server.id, 'log', { line, timestamp: Date.now() });
-        if (!done && (line.includes(']: Done (') || line.includes(': Done ('))) {
+        if (!done && dockerService.isDoneLine(line)) {
           done = true;
           progress(server.id, 'thin_setup', 'Serveur démarré — arrêt du container de setup...', 73);
           setupContainer.stop({ t: 5 }).catch(() => {});
@@ -109,11 +111,17 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
       reject(new Error('Timeout: setup ServerStarter > 30 min'));
     }, 30 * 60 * 1000);
 
-    container.wait((err) => {
+    // Le proxy Docker coupe toute requête muette après 10 min : wait() est relancé tant que le
+    // container existe (une installation de plus de 10 min échouait à tort)
+    const waitForExit = () => container.wait(async (err) => {
+      if (err && !done && await dockerService.getContainerStatus(container.id) !== 'removed') {
+        setTimeout(waitForExit, 2000);
+        return;
+      }
       clearTimeout(timeout);
-      if (err && !done) return reject(err);
       resolve();
     });
+    waitForExit();
   });
 
   // Le container s'arrête aussi quand ServerStarter plante : vérifier que le loader et les mods sont bien là
@@ -158,7 +166,8 @@ async function doInstallServer(server) {
     // plus de pull de :latest ici (des centaines de Mo téléchargés pour rien à chaque installation).
 
     // Téléchargement et installation des mods selon la source
-    if (server.modpack_source === 'curseforge' && apiKey) {
+    if (server.modpack_source === 'curseforge') {
+      if (!apiKey) throw new Error('Clé API CurseForge manquante (Paramètres → Sources) : impossible de télécharger ce modpack');
       await installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVersion, runThinPackSetup);
     } else {
       await installGenericModpack(server, serverDir);
@@ -199,7 +208,7 @@ async function doInstallServer(server) {
     progress(server.id, 'start', 'Démarrage du serveur Minecraft', 92);
     await dockerService.startContainer(containerId, updatedServer);
 
-    db.prepare('UPDATE servers SET status = ?, container_id = ?, container_name = ? WHERE id = ?')
+    db.prepare('UPDATE servers SET status = ?, container_id = ?, container_name = ?, needs_recreate = 0 WHERE id = ?')
       .run('starting', containerId, containerName, server.id);
     progress(server.id, 'done', 'Container démarré — initialisation Minecraft en cours...', 100);
     emit(server.id, 'install:done', { status: 'starting' });

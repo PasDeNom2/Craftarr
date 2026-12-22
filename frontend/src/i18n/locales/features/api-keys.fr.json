@@ -21,7 +21,6 @@
       "status": "Statut",
       "lastUsed": "Dernière utilisation",
       "expires": "Expiration",
-      "created": "Créée le",
       "actions": "Actions"
     },
     "mode": {
@@ -86,8 +85,6 @@
       "paramRequired": "requis",
       "requestBody": "Corps de requête",
       "responses": "Réponses",
-      "schema": "Schéma",
-      "example": "Exemple",
       "curlExample": "Exemple curl",
       "copyCurl": "Copier curl"
     }

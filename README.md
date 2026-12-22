@@ -11,6 +11,7 @@ Deploy vanilla, modpacks (CurseForge / Modrinth) and custom packs in a few click
 ## Features
 
 - **Unified catalogue** — CurseForge + Modrinth + custom sources in one view
+- **Pack contents before install** — mods, resource packs and shaders of any version, searchable and sortable
 - **One-click deploy** — smart install form with real-time progress bar
 - **Server dashboard** — status, RAM/CPU metrics, live console, RCON commands
 - **Players panel** — online status in real-time, join/leave history, ban/unban
@@ -53,22 +54,17 @@ cd Craftarr
 
 **Linux / macOS:**
 ```bash
-chmod +x setup.sh && ./setup.sh
+./setup.sh
 ```
 
-**Windows (PowerShell / CMD):**
+**Windows (Docker Desktop):**
 ```bat
 setup.bat
 ```
 
-The setup scripts automatically set `HOST_DATA_PATH` to the current directory and launch the stack with `docker compose up -d`.
+The script checks Docker, creates `.env`, builds the images, waits until everything is healthy, then prints the URL and the setup token. Run it again at any time to update after a `git pull`.
 
-> **Manual start** — if you prefer not to use the scripts:
-> ```bash
-> cp .env.example .env
-> # Edit .env to set HOST_DATA_PATH to the absolute path of this folder
-> docker compose up -d
-> ```
+> **Manual start** — `docker compose up -d --build --wait` works on its own; `.env` is optional (see `.env.example`).
 
 ### 3 — Open the UI
 
@@ -76,7 +72,7 @@ The setup scripts automatically set `HOST_DATA_PATH` to the current directory an
 http://localhost:1024
 ```
 
-On first start, the UI asks you to create the admin account. To prove you own the server, it asks for a **setup token** printed in the backend logs:
+On first start, the UI asks you to create the admin account. To prove you own the server, it asks for a **setup token**, printed by the setup script and in the backend logs:
 
 ```bash
 docker compose logs backend | grep -i "jeton"
@@ -96,15 +92,30 @@ docker compose logs backend | grep -i "jeton"
 
 | Variable | Default | Description |
 |---|---|---|
-| `HOST_DATA_PATH` | *(required)* | Absolute path on the host where data is stored (set automatically by the setup scripts) |
 | `UI_PORT` | `1024` | Port exposed for the web UI |
 | `CURSEFORGE_API_KEY` | — | CurseForge API key (required for CurseForge catalogue) |
 | `MODRINTH_API_KEY` | — | Modrinth API key (optional) |
-| `UPDATE_CHECK_INTERVAL_HOURS` | `6` | How often Craftarr checks for modpack updates |
+| `UPDATE_CHECK_INTERVAL_HOURS` | `6` | Hours between two modpack update checks, 1–23 (`0` = disabled) |
 | `BACKUP_INTERVAL_HOURS` | `6` | Automatic backups of running servers (`0` = disabled) |
 | `BACKUP_KEEP` | `8` | Number of automatic backups kept per server (manual backups are never pruned) |
+| `TZ` | host (setup script), else UTC | Time zone of schedules and game logs |
+| `ROUTER_PORT` | `25565` | Port of the optional subdomain router |
+| `COMPOSE_PROJECT_NAME`, `CRAFTARR_NAME` | `craftarr` | Names used by the containers and network (see below) |
+| `HOST_DATA_PATH` | *(detected)* | Only if automatic detection fails: absolute host path of the project folder |
 
 > Secrets (JWT secret, encryption key) are **auto-generated** on first start and stored in `data/secrets.json`. Never commit this file.
+
+### Development and production on the same machine
+
+Clone the repo in two folders. In the `.env` of the second one, set a different port and different names:
+
+```dotenv
+UI_PORT=1025
+COMPOSE_PROJECT_NAME=craftarr-dev
+CRAFTARR_NAME=craftarr-dev
+```
+
+Each installation keeps its own `data/` folder, containers and network. Give their Minecraft servers different ports.
 
 ---
 
@@ -138,11 +149,11 @@ docker compose logs -f frontend
 # Restart after .env changes
 docker compose up -d --force-recreate
 
-# Stop
+# Stop (your data stays in ./data; Minecraft servers keep running)
 docker compose down
 
-# Stop and delete all data (irreversible)
-docker compose down -v
+# Update
+git pull && ./setup.sh
 ```
 
 ---
@@ -160,7 +171,7 @@ server {
     server_name craftarr.yourdomain.com;
 
     location / {
-        proxy_pass http://localhost:8080;
+        proxy_pass http://localhost:1024;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -176,58 +187,36 @@ server {
 
 ## API
 
-Craftarr expose une API HTTP complète (documentée selon la spécification OpenAPI 3.1.0) ainsi que des clés d'API révocables pour l'automatisation et la supervision.
+Craftarr exposes a full HTTP API (OpenAPI 3.1) and revocable API keys.
 
-### Clés API et authentification
-
-* Créez et révoquez vos clés depuis l'interface web dans **API → Clés API** (jusqu'à **25 clés actives** par utilisateur, mode lecture seule optionnel et durée d'expiration configurable).
-* Chaque clé commence par `cra_` et hérite des permissions de votre compte (une clé ne peut jamais gérer d'autres clés, changer le mot de passe ou modifier la 2FA).
-* Transmettez la clé dans l'un de ces en-têtes HTTP (ou lors de la connexion Socket.io) :
-  * `X-API-Key: cra_…`
-  * `Authorization: Bearer cra_…`
-
-### Documentation OpenAPI
-
-La spécification OpenAPI 3.1.0 complète est accessible sans authentification sur :
-
-```text
-GET /api/openapi.json
-```
-
-Une vue interactive par groupes avec recherche, schémas et exemples `curl` prêts à copier est également intégrée dans l'onglet **API → Documentation API** de l'interface.
-
-### Exemple `curl` : démarrer un serveur
+- Create keys in **API → API keys** (up to 25 active per user, optional read-only mode and expiry). A key inherits your account's permissions, but can never manage keys, passwords or 2FA.
+- Send the key as `X-API-Key: cra_…` or `Authorization: Bearer cra_…` (also accepted by Socket.io).
+- The specification is public at `GET /api/openapi.json`; the UI has a searchable version with `curl` examples.
 
 ```bash
-curl -X POST \
-  -H "X-API-Key: cra_VOTRE_CLE_API" \
-  https://craftarr.example.com/api/servers/<ID_SERVEUR>/start
+curl -X POST -H "X-API-Key: cra_YOUR_KEY" \
+  https://craftarr.example.com/api/servers/<SERVER_ID>/start
 ```
 
 ---
 
-## Port unique et veille
+## Single port and sleep mode
 
-Craftarr intègre un routeur par sous-domaine (`itzg/mc-router`, profil Compose `router`) et une mise en veille automatique des serveurs vides :
-
-- **Port unique par sous-domaine** : créez un enregistrement DNS joker `*.mc.exemple.fr` vers l'hôte, activez le routeur dans **Paramètres**, puis lancez :
+- **One port, one subdomain per server** — point a wildcard DNS record (`*.mc.example.com`) to the host, start the router, then enable it in **Settings**:
   ```bash
   docker compose --profile router up -d
   ```
-  Chaque serveur devient joignable via `<sous-domaine>.<domaine>` sur le port `${ROUTER_PORT:-25565}` sans exposer de port individuel.
-- **Veille automatique** (onglet **Paramètres** du serveur) :
-  - `Pause` (`autopause`) : gèle le processus Java après *N* minutes sans joueur (libère le CPU) et reprend à la connexion.
-  - `Arrêt` (`autostop`) : arrête le container quand il est vide (libère toute la RAM) ; `mc-router` le redémarre automatiquement lorsqu'un joueur se connecte.
+  Players join `<subdomain>.<domain>` on `ROUTER_PORT` (25565).
+- **Sleep when empty** (server **Settings** tab):
+  - *Pause* freezes the Java process after *N* minutes without players (frees the CPU) and resumes on connection.
+  - *Stop* stops the container (frees the RAM); the router starts it again when a player connects.
 
 ---
 
 ## Troubleshooting
 
-**The UI shows "no server deployed" after a backend restart**  
-→ This is fixed in v2.2.0 — the sidebar reconnects automatically via WebSocket.
-
-**Minecraft servers are not visible in Docker after a host reboot**  
-→ Make sure `HOST_DATA_PATH` points to the correct absolute path. Run `./setup.sh` again to fix it.
+**Minecraft servers start with an empty world, or their files don't appear in `data/servers`**  
+→ Craftarr could not detect the host path of its data folder. Set `HOST_DATA_PATH` in `.env` to the absolute path of the project folder and run the setup script again.
 
 **Port already in use**  
 → Change `UI_PORT` in `.env` and run `docker compose up -d --force-recreate`.
@@ -242,7 +231,7 @@ docker exec -it craftarr-backend node src/scripts/reset-password.js [username] [
 → Craftarr publishes the voice chat on the **same port number as the server, in UDP**. Forward that port in **UDP** on your router (in addition to TCP), then click **Recreate** on the server once.
 
 **Lag, rubber-banding or high ping on Windows (Docker Desktop)**  
-→ Docker Desktop relays every connection through a userspace proxy, which adds latency and hides players' real IPs. Enabling WSL mirrored networking removes it: add `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%.wslconfig`, then run `wsl --shutdown` and restart Docker Desktop (this stops every container).
+→ Docker Desktop relays every connection through a userspace proxy, which adds latency and hides players' real IPs. Enabling WSL mirrored networking removes it: add `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and restart Docker Desktop (this stops every container).
 
 **CurseForge modpacks don't appear**  
 → Check that `CURSEFORGE_API_KEY` is set and valid in `.env` or in Settings → API Sources.
@@ -264,10 +253,11 @@ cd frontend && npm ci && npm run dev
 ### Tests
 
 ```bash
-cd backend && npm test
+cd backend && npm run typecheck && npm test
+cd frontend && npm run lint && npm test && npm run build
 ```
 
-The suite covers installs (downloads, hashes, `.mrpack`, zip-slip), modpack updates with rollback, backups/restore/world import, auth hardening and the HTTP API (a real backend is started on a temporary data folder — no Docker needed). CI runs it on every push (`.github/workflows/ci.yml`).
+The suite covers installs (downloads, hashes, `.mrpack`, zip-slip), modpack updates with rollback, backups/restore/world import, auth hardening and the HTTP API (a real backend is started on a temporary data folder — no Docker needed). CI runs it on every push, along with a full installation through `setup.sh` (`.github/workflows/ci.yml`).
 
 ---
 
@@ -285,11 +275,12 @@ The suite covers installs (downloads, hashes, `.mrpack`, zip-slip), modpack upda
 
 ### Compose services
 
-The `docker-compose.yml` stack runs 3 services:
+The `docker-compose.yml` stack runs 3 services, plus an optional one:
 
 - **`docker-proxy`** (`tecnativa/docker-socket-proxy`) — mounts `/var/run/docker.sock:ro` on an isolated internal network (`docker-proxy`) shared only with `backend`
 - **`backend`** — Node.js API and WebSocket server running as non-root (`node`, UID 1000), connected to `docker-proxy` over TCP and to Minecraft containers on the `craftarr` bridge network
 - **`frontend`** — Nginx serving the React SPA and proxying `/api` and `/socket.io` to `backend`
+- **`mc-router`** (`router` profile only) — routes players to the right server by subdomain
 
 ---
 

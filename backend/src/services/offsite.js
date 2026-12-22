@@ -385,11 +385,10 @@ module.exports = {
   listSnapshots,
   restoreSnapshot,
   test,
-  parseOffsiteEnv,
   sanitizeEnvText,
   isValidSnapshotId,
   getKeep,
   isConfigured,
   isServerActive,
-  _internals: { CONFIG_FILES, CONFIG_DIRS, ENV_KEY_RE, SNAPSHOT_ID_RE },
+  _internals: { CONFIG_FILES, CONFIG_DIRS, SNAPSHOT_ID_RE },
 };

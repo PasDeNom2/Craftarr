@@ -203,5 +203,5 @@ module.exports = {
   sampleOnce,
   aggregateAndPurge,
   deleteServerMetrics,
-  _internals: { tick, RAW_RETENTION_SECONDS, HOURLY_RETENTION_SECONDS },
+  _internals: { tick, HOURLY_RETENTION_SECONDS },
 };

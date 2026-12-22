@@ -2,6 +2,8 @@ const { getDb } = require('../config/database');
 const dockerService = require('../services/docker');
 const metrics = require('../services/metrics');
 const { createDiagnoser } = require('../services/logDiagnostics');
+const serverLock = require('../services/serverLock');
+const installProgress = require('../services/installer/progress');
 const { hasServerPerm } = require('../middleware/permissions');
 
 // Lignes produites par le relevé RCON de Craftarr (joueurs/TPS toutes les 15 s). Sur un serveur
@@ -74,7 +76,7 @@ function parsePlayerEvent(serverId, line) {
     }
 
     // « Steve[/1.2.3.4:5678] logged in with entity id 123 at (x, y, z) »
-    const loginMatch = msg.match(/^(\w{2,16})\[\/([^\]]+)\] logged in with entity id/);
+    const loginMatch = msg.match(/^([.*]?\w{1,16})\[\/([^\]]+)\] logged in with entity id/);
     if (loginMatch) {
       const ip = loginMatch[2].replace(/:\d+$/, '');
       db.prepare('UPDATE players SET last_ip = ? WHERE server_id = ? AND username = ?').run(ip, serverId, loginMatch[1]);
@@ -83,21 +85,21 @@ function parsePlayerEvent(serverId, line) {
     }
 
     // « Steve lost connection: Timed out »
-    const lostMatch = msg.match(/^(\w{2,16}) lost connection: (.+)$/);
+    const lostMatch = msg.match(/^([.*]?\w{1,16}) lost connection: (.+)$/);
     if (lostMatch) {
       (pendingReason[serverId] ||= {})[lostMatch[1]] = lostMatch[2].trim().slice(0, 200);
       return;
     }
 
     // Succès : « Steve has made the advancement [Stone Age] »
-    const advMatch = msg.match(/^(\w{2,16}) has (?:made the advancement|completed the challenge|reached the goal) \[(.+)\]$/);
+    const advMatch = msg.match(/^([.*]?\w{1,16}) has (?:made the advancement|completed the challenge|reached the goal) \[(.+)\]$/);
     if (advMatch) {
       db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'advancement', ?)`).run(serverId, advMatch[1], advMatch[2]);
       return;
     }
 
     // Connexion
-    const joinMatch = msg.match(/^(\w{2,16}) joined the game$/);
+    const joinMatch = msg.match(/^([.*]?\w{1,16}) joined the game$/);
     if (joinMatch) {
       const username = joinMatch[1];
       const uuid = uuidCache[serverId]?.[username] || null;
@@ -116,7 +118,7 @@ function parsePlayerEvent(serverId, line) {
     }
 
     // Déconnexion
-    const leaveMatch = msg.match(/^(\w{2,16}) left the game$/);
+    const leaveMatch = msg.match(/^([.*]?\w{1,16}) left the game$/);
     if (leaveMatch) {
       const username = leaveMatch[1];
       const reason = pendingReason[serverId]?.[username] || null;
@@ -130,7 +132,7 @@ function parsePlayerEvent(serverId, line) {
     }
 
     // Commande : « Steve issued server command: /cmd »
-    const cmdMatch = msg.match(/^(\w{2,16}) issued server command: (.+)$/);
+    const cmdMatch = msg.match(/^([.*]?\w{1,16}) issued server command: (.+)$/);
     if (cmdMatch) {
       db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'command', ?)`).run(serverId, cmdMatch[1], cmdMatch[2]);
       return;
@@ -138,16 +140,16 @@ function parsePlayerEvent(serverId, line) {
 
     // Morts (ancrées au début du message pour éviter les faux positifs)
     const deathPatterns = [
-      /^(\w{2,16}) was (.+)$/,
-      /^(\w{2,16}) died(?: (.+))?$/,
-      /^(\w{2,16}) fell (.+)$/,
-      /^(\w{2,16}) drowned(?: .+)?$/,
-      /^(\w{2,16}) burned(?: .+)?$/,
-      /^(\w{2,16}) blew up(?: .+)?$/,
-      /^(\w{2,16}) hit the ground(?: .+)?$/,
-      /^(\w{2,16}) suffocated(?: .+)?$/,
-      /^(\w{2,16}) went up in flames(?: .+)?$/,
-      /^(\w{2,16}) starved(?: .+)?$/,
+      /^([.*]?\w{1,16}) was (.+)$/,
+      /^([.*]?\w{1,16}) died(?: (.+))?$/,
+      /^([.*]?\w{1,16}) fell (.+)$/,
+      /^([.*]?\w{1,16}) drowned(?: .+)?$/,
+      /^([.*]?\w{1,16}) burned(?: .+)?$/,
+      /^([.*]?\w{1,16}) blew up(?: .+)?$/,
+      /^([.*]?\w{1,16}) hit the ground(?: .+)?$/,
+      /^([.*]?\w{1,16}) suffocated(?: .+)?$/,
+      /^([.*]?\w{1,16}) went up in flames(?: .+)?$/,
+      /^([.*]?\w{1,16}) starved(?: .+)?$/,
     ];
     for (const pat of deathPatterns) {
       const m = msg.match(pat);
@@ -165,8 +167,32 @@ function parsePlayerEvent(serverId, line) {
   }
 }
 
-// serverId -> cleanup fn (peut être un timer ou un vrai stream)
+// serverId → container suivi (null tant que le container n'est pas créé)
 const activeStreams = new Map();
+
+/** « Démarrage » → « En ligne ». */
+function markRunning(io, serverId) {
+  const { changes } = getDb().prepare("UPDATE servers SET status = 'running' WHERE id = ? AND status = 'starting'").run(serverId);
+  if (!changes) return;
+  io.emit('server:status', { serverId, status: 'running' });
+  require('../services/events').emit('server:started', { serverId });
+}
+
+/**
+ * Rattrape un serveur resté « Démarrage » alors que le flux de logs a manqué la suite :
+ * démarrage terminé, ou container arrêté entre-temps.
+ */
+async function settleStarting(io, server) {
+  if (serverLock.busyReason(server)) return;
+  const state = await dockerService.getContainerStatus(server.container_id);
+  if (state === 'running') {
+    if (await dockerService.hasFinishedStarting(server.container_id)) markRunning(io, server.id);
+  } else if (['exited', 'dead', 'removed'].includes(state)) {
+    const { changes } = getDb().prepare("UPDATE servers SET status = 'error' WHERE id = ? AND status = 'starting' AND container_id = ?")
+      .run(server.id, server.container_id);
+    if (changes) io.emit('server:status', { serverId: server.id, status: 'error' });
+  }
+}
 
 function setupLogsSocket(io) {
   io.on('connection', socket => {
@@ -178,6 +204,8 @@ function setupLogsSocket(io) {
       }
       const alreadySubscribed = socket.rooms.has(`server:${serverId}`);
       socket.join(`server:${serverId}`);
+      const status = getDb().prepare('SELECT status FROM servers WHERE id = ?').get(serverId)?.status;
+      if (status === 'installing' || status === 'updating') installProgress.replay(socket, serverId);
 
       // Envoie les 200 dernières lignes uniquement au premier abonnement (évite les doublons)
       if (!alreadySubscribed) {
@@ -211,10 +239,13 @@ function setupLogsSocket(io) {
   // même si le flux a été coupé (erreur Docker, redémarrage automatique du container…)
   setInterval(() => {
     try {
-      const running = getDb().prepare("SELECT id FROM servers WHERE status IN ('starting', 'running') AND container_id IS NOT NULL").all();
-      for (const { id } of running) if (!activeStreams.has(id)) startLogStream(io, id);
+      const active = getDb().prepare("SELECT id, status, container_id FROM servers WHERE status IN ('starting', 'running') AND container_id IS NOT NULL").all();
+      for (const server of active) {
+        if (!activeStreams.has(server.id)) startLogStream(io, server.id);
+        if (server.status === 'starting') settleStarting(io, server).catch(() => {});
+      }
     } catch {}
-  }, 60_000).unref();
+  }, 15_000).unref();
 }
 
 /**
@@ -222,10 +253,11 @@ function setupLogsSocket(io) {
  * Si le container_id n'est pas encore connu (installation en cours),
  * réessaie toutes les 3 secondes jusqu'à 40 fois (~2 min).
  */
-function startLogStream(io, serverId, attempt = 0) {
-  if (attempt === 0 && activeStreams.has(serverId)) return; // already streaming
+function startLogStream(io, serverId, { attempt = 0, since = Date.now() } = {}) {
   const db = getDb();
   const server = db.prepare('SELECT container_id FROM servers WHERE id = ?').get(serverId);
+  // Déjà suivi (un container recréé a un nouvel identifiant : on suit alors le nouveau)
+  if (attempt === 0 && activeStreams.has(serverId) && activeStreams.get(serverId) === (server?.container_id || null)) return;
 
   if (!server?.container_id) {
     if (attempt >= 40) {
@@ -235,22 +267,24 @@ function startLogStream(io, serverId, attempt = 0) {
       return;
     }
     // Réessai dans 3 secondes
-    const timer = setTimeout(() => startLogStream(io, serverId, attempt + 1), 3000);
-    // Stocker la fn de cleanup même pendant l'attente
-    activeStreams.set(serverId, () => {
-      clearTimeout(timer);
-      activeStreams.delete(serverId);
-    });
+    activeStreams.set(serverId, null);
+    setTimeout(() => {
+      if (activeStreams.get(serverId) === null) startLogStream(io, serverId, { attempt: attempt + 1 });
+    }, 3000).unref();
     return;
   }
 
   console.log(`[Logs] Démarrage stream pour serveur ${serverId.slice(0, 8)} (tentative ${attempt + 1})`);
 
-  // since: maintenant → pas de relecture des anciens logs (évite les doublons d'events joueurs)
-  const since = Math.floor(Date.now() / 1000);
+  // Un container recréé remplace l'ancien : la fin du flux précédent ne concerne plus ce serveur
+  const containerId = server.container_id;
+  const isCurrent = () => activeStreams.get(serverId) === containerId;
+  activeStreams.set(serverId, containerId);
+
+  // since : pas de relecture des anciens logs (évite les événements joueurs en double)
   const diagnose = createDiagnoser();
-  const stopStream = dockerService.streamContainerLogs(
-    server.container_id,
+  dockerService.streamContainerLogs(
+    containerId,
     line => {
       if (RCON_NOISE.test(line)) return;
       io.to(`server:${serverId}`).emit('log', { serverId, line, timestamp: Date.now() });
@@ -260,19 +294,13 @@ function startLogStream(io, serverId, attempt = 0) {
         io.to(`server:${serverId}`).emit('log', { serverId, line: hint, timestamp: Date.now() });
       }
       parsePlayerEvent(serverId, line);
-      if (line.includes(']: Done (') || line.includes(': Done (')) {
-        const changed = db.prepare('UPDATE servers SET status = ? WHERE id = ? AND status = ?')
-          .run('running', serverId, 'starting');
-        if (changed.changes > 0) {
-          io.emit('server:status', { serverId, status: 'running' });
-          require('../services/events').emit('server:started', { serverId });
-        }
-      }
+      if (dockerService.isDoneLine(line)) markRunning(io, serverId);
     },
     err => {
       console.error(`[Logs] Erreur stream ${serverId.slice(0, 8)}:`, err.message);
+      if (!isCurrent()) return;
       activeStreams.delete(serverId);
-      if (err.message && err.message.includes('no such container')) {
+      if (err.statusCode === 404 || /no such container/i.test(err.message || '')) {
         const db = getDb();
         db.prepare("UPDATE servers SET status = 'error' WHERE id = ? AND status IN ('starting', 'running')")
           .run(serverId);
@@ -280,13 +308,19 @@ function startLogStream(io, serverId, attempt = 0) {
       }
     },
     async () => {
-      try {
-        if (await dockerService.getContainerStatus(server.container_id) === 'running') {
+      const endedAt = Date.now();
+      const state = await dockerService.getContainerStatus(containerId);
+      if (!isCurrent()) return;
+      // Flux coupé (proxy Docker, relance automatique après un crash…) mais serveur toujours là :
+      // on reprend à l'instant de la coupure
+      if (['running', 'restarting', 'unknown'].includes(state)) {
+        setTimeout(() => {
+          if (!isCurrent()) return;
           activeStreams.delete(serverId);
-          setTimeout(() => startLogStream(io, serverId), 1000);
-          return;
-        }
-      } catch {}
+          startLogStream(io, serverId, { since: endedAt });
+        }, state === 'running' ? 200 : 3000).unref();
+        return;
+      }
       const db = getDb();
       const changed = db.prepare("UPDATE servers SET status = 'stopped' WHERE id = ? AND status = 'running'")
         .run(serverId);
@@ -299,18 +333,8 @@ function startLogStream(io, serverId, attempt = 0) {
       db.prepare('UPDATE players SET is_online = 0 WHERE server_id = ?').run(serverId);
       activeStreams.delete(serverId);
     },
-    { since }
+    { since: since / 1000 }
   );
-
-  activeStreams.set(serverId, () => {
-    stopStream();
-    activeStreams.delete(serverId);
-  });
-}
-
-function stopLogStream(serverId) {
-  const cleanup = activeStreams.get(serverId);
-  if (cleanup) cleanup();
 }
 
 module.exports = { setupLogsSocket, startLogStream, setIo, closeAllSessions, parsePlayerEvent };

@@ -7,14 +7,8 @@ import { getBackups, deleteBackup, restoreBackup, backupServer } from '../../ser
 import { useI18n } from '../../i18n';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import { parseDbDate } from '../../utils/dates';
+import { formatBytes } from '../../utils/format';
 import { useDateLocale } from '../../utils/dateLocale';
-
-function formatSize(bytes) {
-  if (!bytes) return '0 Mo';
-  if (bytes > 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} Go`;
-  if (bytes > 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} Mo`;
-  return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-}
 
 // Chaque type de backup a sa couleur et son icône
 const TRIGGERS = {
@@ -69,7 +63,7 @@ export default function BackupList({ server }) {
           <h3 className="text-sm font-semibold text-fg">{t('backups.title')}</h3>
           <p className="text-xs text-fg-2 mt-1">
             <span className="text-fg font-medium">{backups.length}</span> {t('backups.available')}
-            {backups.length > 0 && <span className="text-fg-3"> · {formatSize(totalSize)}</span>}
+            {backups.length > 0 && <span className="text-fg-3"> · {formatBytes(totalSize)}</span>}
           </p>
         </div>
         <button className="btn-primary" onClick={() => doBackup.mutate()} disabled={doBackup.isPending}>
@@ -115,7 +109,7 @@ export default function BackupList({ server }) {
                   <div className="flex gap-2 text-xs mt-0.5 flex-wrap items-center">
                     <span style={{ color: trig.color }}>{t(trig.key)}</span>
                     <span className="text-fg-3">·</span>
-                    <span className="text-fg-2 font-mono">{formatSize(b.size_bytes)}</span>
+                    <span className="text-fg-2 font-mono">{formatBytes(b.size_bytes)}</span>
                     {b.modpack_version_at_backup && (
                       <>
                         <span className="text-fg-3">·</span>

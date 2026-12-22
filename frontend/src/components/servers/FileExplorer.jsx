@@ -15,7 +15,8 @@ import { useDateLocale } from '../../utils/dateLocale';
 import Modal from '../ui/Modal';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import CodeEditor from './files/CodeEditor';
-import { iconOf, kindOf, languageOf, LANGUAGE_LABEL, formatSize, joinPath, parentOf } from './files/fileTypes';
+import { iconOf, kindOf, languageOf, LANGUAGE_LABEL, joinPath, parentOf } from './files/fileTypes';
+import { formatBytes } from '../../utils/format';
 
 const QUICK = ['server.properties', 'config', 'mods', 'defaultconfigs', 'kubejs', 'logs', 'crash_reports', 'ops.json', 'whitelist.json'];
 const errMsg = (err, fallback) => err?.response?.data?.error || fallback;
@@ -218,7 +219,7 @@ function FileViewer({ server, file, onDownload, onDirty, active }) {
               <p className="text-xs text-fg-3 mt-1 max-w-sm">{state.status === 'error' ? state.message : t('files.binaryDesc')}</p>
             </div>
             <button className="btn-secondary mt-1" onClick={() => onDownload([file.path])}>
-              <Download size={14} /> {t('files.download')} {file.size != null && <span className="text-fg-3 font-normal">· {formatSize(file.size)}</span>}
+              <Download size={14} /> {t('files.download')} {file.size != null && <span className="text-fg-3 font-normal">· {formatBytes(file.size)}</span>}
             </button>
           </div>
         )}
@@ -608,7 +609,7 @@ export default function FileExplorer({ server }) {
                             {date ? formatDistanceToNow(date, { addSuffix: true, locale }) : ''}
                           </span>
                         )}
-                        <span className="text-[12px] text-fg-3 font-mono text-right tabular-nums">{entry.isDir ? '' : formatSize(entry.size)}</span>
+                        <span className="text-[12px] text-fg-3 font-mono text-right tabular-nums">{entry.isDir ? '' : formatBytes(entry.size)}</span>
                         {!compact && <div className="hidden md:flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
                           <button className="icon-btn" onClick={() => doDownload([joinPath(dir, entry.name)])} title={t('files.download')} aria-label={t('files.download')}><Download size={13} /></button>
                           <button className="icon-btn" onClick={() => setRenaming(entry.name)} title={t('files.rename')} aria-label={t('files.rename')}><Pencil size={13} /></button>

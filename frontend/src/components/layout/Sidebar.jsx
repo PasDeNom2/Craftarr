@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { extraPages } from '../../extensions/registry';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { LayoutGrid, Compass, Settings, LogOut, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useServerStore, useAuthStore } from '../../store';
@@ -52,10 +53,12 @@ export default function Sidebar() {
   const narrow = useNarrowScreen();
   const collapsed = collapsedPref || narrow;
   const servers = useServerStore(s => s.servers);
+  const loaded = useServerStore(s => s.loaded);
   const logout = useAuthStore(s => s.logout);
   const user = useAuthStore(s => s.user);
   const isAdmin = user?.role === 'admin';
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const { t } = useI18n();
 
   function toggle() {
@@ -69,6 +72,7 @@ export default function Sidebar() {
     // Ferme le socket authentifié avec l'ancien token (sinon il resterait ouvert après la déconnexion)
     resetSocket();
     logout();
+    qc.clear();
     navigate('/login');
   }
 
@@ -102,7 +106,7 @@ export default function Sidebar() {
             </div>
           )}
           <div className="space-y-0.5">
-            {servers.length === 0 && !collapsed && (
+            {loaded && servers.length === 0 && !collapsed && (
               <p className="text-[12px] text-fg-3 px-2.5 py-1.5">{t('nav.noServers')}</p>
             )}
             {servers.map(server => (

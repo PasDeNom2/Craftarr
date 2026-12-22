@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useI18n } from '../i18n';
-import { useParams, useNavigate } from 'react-router-dom';
-import { getSocket } from '../hooks/useSocket';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getServer, startServer, stopServer, restartServer, deleteServer,
@@ -9,12 +8,10 @@ import {
 } from '../services/api';
 import { useServerStore, useIconStore, useMetricsStore, useAuthStore } from '../store';
 import Console from '../components/servers/Console';
-import MetricsPanel from '../components/servers/MetricsPanel';
 import BackupList from '../components/servers/BackupList';
 import FileExplorer from '../components/servers/FileExplorer';
 import ErrorBoundary from '../components/ui/ErrorBoundary';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
-import PlayersPanel from '../components/servers/PlayersPanel';
 import ModsPanel from '../components/servers/ModsPanel';
 import WhitelistPanel from '../components/servers/WhitelistPanel';
 import UpdateModal from '../components/servers/detail/UpdateModal';
@@ -28,6 +25,11 @@ import {
   Terminal, Activity, HardDrive, FolderOpen, Settings as SettingsIcon,
   Package, Users, Shield,
 } from 'lucide-react';
+import { copyText } from '../utils/clipboard';
+
+// recharts (~380 Ko) n'est téléchargé qu'à l'ouverture de l'onglet
+const MetricsPanel = lazy(() => import('../components/servers/MetricsPanel'));
+const PlayersPanel = lazy(() => import('../components/servers/PlayersPanel'));
 
 // Stable English IDs — never change, only labelKey is translated
 const CORE_TABS = [
@@ -66,7 +68,10 @@ export default function ServerDetailPage() {
   const { t } = useI18n();
   const user = useAuthStore(s => s.user);
   const isAdmin = user?.role === 'admin';
-  const [tab, setTab] = useState('console');
+  // Onglet dans l'adresse : conservé au rechargement, partageable
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') || 'console';
+  const setTab = (next) => setParams(next === 'console' ? {} : { tab: next }, { replace: true });
   const [showUpdate, setShowUpdate] = useState(false);
   const [showWorldImport, setShowWorldImport] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -104,27 +109,7 @@ export default function ServerDetailPage() {
     return () => observer.disconnect();
   }, [hasServer, id]);
 
-  useEffect(() => {
-    const socket = getSocket();
-    const patch = (status, extra = {}) =>
-      qc.setQueryData(['server', id], old => old ? { ...old, status, ...extra } : old);
-
-    const onStatus     = ({ serverId, status }) => { if (serverId === id) patch(status); };
-    const onDone       = ({ serverId })         => { if (serverId === id) patch('running'); };
-    const onError      = ({ serverId })         => { if (serverId === id) patch('error'); };
-    const onUpdateDone = ({ serverId, version })=> { if (serverId === id) patch('running', { modpack_version: version }); };
-
-    socket.on('server:status',     onStatus);
-    socket.on('install:done',      onDone);
-    socket.on('install:error',     onError);
-    socket.on('server:update-done', onUpdateDone);
-    return () => {
-      socket.off('server:status',     onStatus);
-      socket.off('install:done',      onDone);
-      socket.off('install:error',     onError);
-      socket.off('server:update-done', onUpdateDone);
-    };
-  }, [id, qc]);
+  // Statuts en direct : Layout.jsx met à jour le cache ['server', id]
 
   const startMut = useMutation({
     mutationFn: () => startServer(id),
@@ -194,7 +179,7 @@ export default function ServerDetailPage() {
   );
 
   const hasPerm = (perm) => isAdmin || (Array.isArray(server.my_perms) && server.my_perms.includes(perm));
-  const visibleTabs = TABS.filter(tb => (!tb.show || tb.show(server)) && hasPerm(tb.perm || TAB_PERM[tb.id] || 'manage'));
+  const visibleTabs = TABS.filter(tb => (!tb.show || tb.show(server)) && (!tb.modded || (server.loader_type || 'vanilla') !== 'vanilla') && hasPerm(tb.perm || TAB_PERM[tb.id] || 'manage'));
   const effectiveTab = visibleTabs.some(tb => tb.id === tab) ? tab : (visibleTabs[0]?.id || 'console');
   const activeExtra = extraTabs.find(x => x.id === effectiveTab);
   const canConsole = hasPerm('console');
@@ -220,7 +205,7 @@ export default function ServerDetailPage() {
 
   async function copyAddress() {
     try {
-      await navigator.clipboard.writeText(address);
+      await copyText(address);
       toast.success(t('server.addressCopied', { address }));
     } catch {
       toast(address);
@@ -288,6 +273,7 @@ export default function ServerDetailPage() {
         )}
         {effectiveTab !== 'console' && (
           <ErrorBoundary resetKey={effectiveTab}>
+            <Suspense fallback={<div className="skeleton h-72 max-w-6xl" />}>
             <div key={effectiveTab} className={clsx('tab-in', effectiveTab === 'files' ? 'h-full' : 'max-w-6xl')}>
               {effectiveTab === 'metrics' && <MetricsPanel server={server} />}
               {effectiveTab === 'mods' && <ModsPanel server={server} />}
@@ -300,6 +286,7 @@ export default function ServerDetailPage() {
                 <EditTab server={server} onInstallMods={() => setConfirmMods(true)} onWorldImport={() => setShowWorldImport(true)} />
               )}
             </div>
+            </Suspense>
           </ErrorBoundary>
         )}
       </div>

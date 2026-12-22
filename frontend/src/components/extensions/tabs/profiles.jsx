@@ -16,18 +16,12 @@ import ConfirmDialog from '../../ui/ConfirmDialog';
 import { parseDbDate } from '../../../utils/dates';
 import { useDateLocale } from '../../../utils/dateLocale';
 import { loaderLabel } from '../../../utils/loaders';
+import { formatBytes } from '../../../utils/format';
 
 export const tab = { id: 'profiles', Icon: Layers, labelKey: 'profiles.tab', order: 85 };
 
 const RELEASE_TYPE_LABEL = { 1: 'Release', 2: 'Beta', 3: 'Alpha' };
 const MC_VERSION_RE = /^(1\.\d+|2\d\.\d+)(\.\d+)?$/;
-
-function formatSize(bytes) {
-  if (!bytes) return '0 Mo';
-  if (bytes > 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} Go`;
-  if (bytes > 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} Mo`;
-  return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-}
 
 function ProfileMeta({ item, sizeBytes, lastUsed, locale, t }) {
   const date = parseDbDate(lastUsed);
@@ -56,7 +50,7 @@ function ProfileMeta({ item, sizeBytes, lastUsed, locale, t }) {
       )}
       <span className="inline-flex items-center gap-1 font-mono">
         <HardDrive size={12} strokeWidth={1.75} className="text-fg-3 shrink-0" />
-        <span>{formatSize(sizeBytes)}</span>
+        <span>{formatBytes(sizeBytes)}</span>
       </span>
       {date && (
         <span className="text-fg-3" title={format(date, 'dd/MM/yyyy HH:mm:ss')}>
@@ -400,7 +394,7 @@ export default function ProfilesTab({ server }) {
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-secondary max-w-full !h-auto min-h-9 !whitespace-normal text-left"
             onClick={openSaveModal}
             disabled={!isStopped || isBusy}
             title={!isStopped ? t('profiles.saveCurrentHint') : undefined}

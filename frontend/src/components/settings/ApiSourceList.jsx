@@ -72,7 +72,7 @@ export default function ApiSourceList() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <p className="text-xs text-fg-2"><span className="text-fg font-medium">{sources.length}</span> {t('sources.title').toLowerCase()}</p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button className="btn-ghost text-xs px-3 py-1.5" onClick={handleExport}>
             <Upload size={13} strokeWidth={1.75} /> {t('sources.export')}
           </button>

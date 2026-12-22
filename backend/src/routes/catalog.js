@@ -3,6 +3,11 @@ const { aggregateSearch, getModpackDetail, getModpackVersions, getSourceApiKey }
 const { getDb } = require('../config/database');
 const authMiddleware = require('../middleware/auth');
 
+const MOD_LIST_SERVICES = {
+  modrinth: require('../services/modrinth'),
+  curseforge: require('../services/curseforge'),
+};
+
 const router = express.Router();
 
 // GET /api/catalog?query=&mcVersion=&limit=&offset=
@@ -37,24 +42,16 @@ router.get('/:source/:id', authMiddleware, async (req, res, next) => {
   }
 });
 
-// GET /api/catalog/:source/:id/mods
+// GET /api/catalog/:source/:id/mods?version=<id> — contenu d'une version (la plus récente par défaut)
 router.get('/:source/:id/mods', authMiddleware, async (req, res, next) => {
   try {
     const { source, id } = req.params;
-    const db = getDb();
-    const sourceRow = db.prepare('SELECT * FROM api_sources WHERE id = ?').get(source);
-    if (!sourceRow) return res.status(404).json({ error: 'Source inconnue' });
-    const apiKey = getSourceApiKey(sourceRow);
-
-    let mods = [];
-    if (source === 'modrinth') {
-      const modrinth = require('../services/modrinth');
-      mods = await modrinth.getModList(apiKey, id);
-    } else if (source === 'curseforge') {
-      const curseforge = require('../services/curseforge');
-      mods = await curseforge.getModList(apiKey, id);
-    }
-    res.json({ mods, total: mods.length });
+    const service = MOD_LIST_SERVICES[source];
+    const sourceRow = service && getDb().prepare('SELECT * FROM api_sources WHERE id = ?').get(source);
+    if (!sourceRow) return res.status(404).json({ error: 'Liste des mods indisponible pour cette source' });
+    const versionId = /^\w{1,32}$/.test(req.query.version || '') ? req.query.version : null;
+    const { mods, version } = await service.getModList(getSourceApiKey(sourceRow), id, versionId);
+    res.json({ mods, total: mods.length, version });
   } catch (err) {
     next(err);
   }

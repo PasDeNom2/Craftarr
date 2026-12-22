@@ -17,6 +17,7 @@ import PageHeader, { Page } from '../components/layout/PageHeader';
 import Switch from '../components/ui/Switch';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import { parseDbDate } from '../utils/dates';
+import { formatBytes } from '../utils/format';
 
 // Aperçu miniature d'un thème (couleurs figées : c'est une vignette)
 const PREVIEW = {
@@ -263,13 +264,6 @@ function NotificationsForm() {
   );
 }
 
-function formatOrphanSize(bytes) {
-  if (!bytes) return '0 Ko';
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} Go`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} Mo`;
-  return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-}
-
 function formatOrphanDate(mtime) {
   if (!mtime) return null;
   const d = typeof mtime === 'number' ? new Date(mtime) : parseDbDate(mtime);
@@ -361,7 +355,7 @@ function OrphanBackupsSection() {
                     {t('settings.orphanServer', { id: shortId })}
                   </p>
                   <p className="text-[12px] text-fg-3 mt-0.5">
-                    {t('settings.orphanFilesCount', { count: files.length })} · {formatOrphanSize(totalBytes)}
+                    {t('settings.orphanFilesCount', { count: files.length })} · {formatBytes(totalBytes)}
                   </p>
                 </div>
               </button>
@@ -386,7 +380,7 @@ function OrphanBackupsSection() {
                       <div className="flex-1 min-w-0">
                         <p className="font-mono text-fg truncate">{file.filename}</p>
                         <p className="text-fg-3 mt-0.5">
-                          {formatOrphanSize(file.size)}
+                          {formatBytes(file.size)}
                           {dateLabel && ` · ${dateLabel}`}
                         </p>
                       </div>

@@ -220,7 +220,8 @@
 
   /* ── Contrôle segmenté / onglets ── */
   .segmented {
-    @apply inline-flex items-center gap-0.5 p-[3px] rounded-lg;
+    @apply inline-flex items-center gap-0.5 p-[3px] rounded-lg max-w-full overflow-x-auto;
+    scrollbar-width: none;
     background: var(--bg);
     border: 1px solid var(--line);
   }
@@ -251,8 +252,15 @@
   /* Onglets soulignés (navigation de page) */
   .tabs { @apply flex items-center gap-1 overflow-x-auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
+  /* Fondu quand des onglets dépassent (data-more posé par ServerHeader) */
+  .tabs-scroll { --l: 0px; --r: 0px; }
+  .tabs-scroll[data-more~="start"] { --l: 32px; }
+  .tabs-scroll[data-more~="end"] { --r: 32px; }
+  .tabs-scroll[data-more~="start"], .tabs-scroll[data-more~="end"] {
+    mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent);
+  }
   .tab {
-    @apply relative inline-flex items-center gap-2 h-10 px-3 text-[13px] font-medium whitespace-nowrap;
+    @apply relative inline-flex items-center gap-2 h-10 px-2.5 text-[13px] font-medium whitespace-nowrap;
     color: var(--fg-3);
     transition: color .15s;
   }

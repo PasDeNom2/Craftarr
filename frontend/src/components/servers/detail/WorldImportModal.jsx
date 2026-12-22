@@ -5,6 +5,7 @@ import { importWorld } from '../../../services/api';
 import Modal from '../../ui/Modal';
 import toast from 'react-hot-toast';
 import { Upload, Globe } from 'lucide-react';
+import { formatBytes } from '../../../utils/format';
 
 export default function WorldImportModal({ server, onClose }) {
   const { t } = useI18n();
@@ -44,7 +45,7 @@ export default function WorldImportModal({ server, onClose }) {
             {file ? (
               <div className="space-y-1">
                 <p className="text-accent font-medium text-sm">{file.name}</p>
-                <p className="text-fg-2 text-xs">{(file.size / 1024 / 1024).toFixed(1)} Mo</p>
+                <p className="text-fg-2 text-xs">{formatBytes(file.size)}</p>
               </div>
             ) : (
               <div className="space-y-2">

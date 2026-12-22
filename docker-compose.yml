@@ -1,7 +1,18 @@
+# Deux installations sur la même machine (production et développement) : chacune dans son dossier,
+# avec son .env → COMPOSE_PROJECT_NAME, CRAFTARR_NAME et UI_PORT différents (voir README).
+
+# Journaux plafonnés : sans limite, ils remplissent le disque au fil des mois
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.4.1
     restart: unless-stopped
+    logging: *logging
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -30,17 +41,20 @@ services:
 
   backend:
     build: ./backend
-    container_name: craftarr-backend
+    container_name: ${CRAFTARR_NAME:-craftarr}-backend
     restart: unless-stopped
+    logging: *logging
+    stop_grace_period: 15s
     environment:
       - NODE_ENV=production
       - PORT=3000
       - DATA_PATH=/data
       - DOCKER_HOST=tcp://docker-proxy:2375
-      # Fuseau horaire des tâches planifiées (cron) — écrit par setup.sh d'après l'hôte
+      - CRAFTARR_NETWORK=${CRAFTARR_NAME:-craftarr}
+      # Fuseau horaire des tâches planifiées (cron) — écrit par setup.sh / setup.bat d'après l'hôte
       - TZ=${TZ:-UTC}
-      # Chemin hôte du dossier data (pour les bind mounts des containers MC)
-      - HOST_DATA_PATH=${HOST_DATA_PATH:-${PWD}/data}
+      # Le chemin hôte de data/ est détecté automatiquement ; à n'imposer qu'en cas de besoin
+      - HOST_DATA_PATH=${HOST_DATA_PATH:-}
       # Réglages optionnels, lus depuis le .env (voir .env.example)
       - CURSEFORGE_API_KEY=${CURSEFORGE_API_KEY:-}
       - MODRINTH_API_KEY=${MODRINTH_API_KEY:-}
@@ -57,16 +71,19 @@ services:
       - craftarr-net
       - docker-proxy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      # Le premier démarrage peut remettre en ordre les droits d'un gros dossier data/
+      start_period: 120s
+      start_interval: 2s
 
   frontend:
     build: ./frontend
-    container_name: craftarr-frontend
+    container_name: ${CRAFTARR_NAME:-craftarr}-frontend
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${UI_PORT:-1024}:80"
     depends_on:
@@ -74,12 +91,20 @@ services:
         condition: service_healthy
     networks:
       - craftarr-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
 
   mc-router:
     image: itzg/mc-router:1.55.0
-    container_name: craftarr-mc-router
+    container_name: ${CRAFTARR_NAME:-craftarr}-mc-router
     profiles: ["router"]
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${ROUTER_PORT:-25565}:25565"
     environment:
@@ -93,7 +118,7 @@ services:
 
 networks:
   craftarr-net:
-    name: craftarr
+    name: ${CRAFTARR_NAME:-craftarr}
     driver: bridge
   docker-proxy:
     driver: bridge

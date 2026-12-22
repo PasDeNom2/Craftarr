@@ -1,17 +1,23 @@
-// Cache mémoire TTL pour les listes de mods (évite de re-télécharger le mrpack à chaque fois)
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 heure
+/** Cache mémoire des listes de mods de modpacks (évite de relire le pack à chaque ouverture). */
+const TTL_MS = 60 * 60 * 1000; // 1 heure
+const MAX_ENTRIES = 200;
 
-const cache = new Map();
+const cache = new Map(); // clé → { at, promise }
 
-function get(key) {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.ts > CACHE_TTL_MS) { cache.delete(key); return null; }
-  return entry.data;
+/**
+ * Résultat en cache, sinon celui de load(). Les demandes simultanées partagent le même chargement ;
+ * un échec n'est jamais gardé (avant, une panne passagère affichait un pack vide pendant une heure).
+ */
+function cached(key, load) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.promise;
+
+  const entry = { at: Date.now(), promise: Promise.resolve().then(load) };
+  cache.delete(key);
+  cache.set(key, entry);
+  entry.promise.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
+  if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value);
+  return entry.promise;
 }
 
-function set(key, data) {
-  cache.set(key, { data, ts: Date.now() });
-}
-
-module.exports = { get, set };
+module.exports = { cached };

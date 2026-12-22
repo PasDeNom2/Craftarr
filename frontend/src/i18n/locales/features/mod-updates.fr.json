@@ -7,7 +7,6 @@
     "badge": "Mise à jour",
     "badgeTitle": "Mise à jour disponible : {from} → {to}",
     "untracked": "non suivi",
-    "upToDate": "à jour",
     "foundCount": "{count} mise(s) à jour disponible(s)",
     "noneFound": "Tous les mods suivis sont à jour",
     "confirmAllTitle": "Tout mettre à jour ({count})",

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import clsx from 'clsx';
 import { RotateCcw, RefreshCw, ClipboardCopy, Check, ChevronDown } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { copyText } from '../../utils/clipboard';
 
 // Visage de creeper 8×8 (1 = pixel foncé)
 const CREEPER = [
@@ -60,7 +61,7 @@ function CrashScreen({ error, info, onRetry, scope }) {
 
   async function copyReport() {
     try {
-      await navigator.clipboard.writeText(buildReport(error, info));
+      await copyText(buildReport(error, info));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch { /* presse-papiers indisponible (http) : les détails restent affichables */ setShowDetails(true); }

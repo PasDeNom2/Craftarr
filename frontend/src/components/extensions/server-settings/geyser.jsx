@@ -7,6 +7,7 @@ import { useI18n } from '../../../i18n';
 import { useServerStore } from '../../../store';
 import Switch from '../../ui/Switch';
 import { getGeyserStatus, enableGeyser, disableGeyser } from '../../../services/features/geyser';
+import { copyText } from '../../../utils/clipboard';
 
 const SUPPORTED_LOADERS = new Set(['fabric', 'neoforge', 'paper', 'purpur']);
 
@@ -92,7 +93,7 @@ export default function GeyserSettingsBlock({ server }) {
   async function copyBedrockAddress() {
     if (!bedrockAddress) return;
     try {
-      await navigator.clipboard.writeText(bedrockAddress);
+      await copyText(bedrockAddress);
       setCopied(true);
       toast.success(t('geyser.addressCopied', { address: bedrockAddress }));
       setTimeout(() => setCopied(false), 2000);

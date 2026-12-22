@@ -3,21 +3,25 @@ import { create } from 'zustand';
 export const useAuthStore = create((set) => ({
   token: localStorage.getItem('mcm_token'),
   user: null,
-  role: null,
   setToken: (token) => {
     localStorage.setItem('mcm_token', token);
     set({ token });
   },
-  setUser: (user) => set({ user, role: user?.role || null }),
+  setUser: (user) => set({ user }),
   logout: () => {
     localStorage.removeItem('mcm_token');
-    set({ token: null, user: null, role: null });
+    set({ token: null, user: null });
+    // Un autre compte peut se connecter ensuite : rien du précédent ne doit rester affiché
+    useServerStore.setState({ servers: [], loaded: false });
+    useMetricsStore.setState({ metrics: {}, history: {} });
+    useLogsStore.setState({ logs: {} });
   },
 }));
 
-export const useServerStore = create((set, get) => ({
+export const useServerStore = create((set) => ({
   servers: [],
-  setServers: (servers) => set({ servers }),
+  loaded: false, // faux tant que la première liste n'est pas arrivée
+  setServers: (servers) => set({ servers, loaded: true }),
   updateServer: (id, patch) => set(state => ({
     servers: state.servers.map(s => s.id === id ? { ...s, ...patch } : s),
   })),

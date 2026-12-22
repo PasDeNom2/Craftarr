@@ -25,5 +25,4 @@ function init() {
 module.exports = {
   name: 'accounts',
   init,
-  purgeOldActivity,
 };

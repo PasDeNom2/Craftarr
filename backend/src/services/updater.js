@@ -17,7 +17,6 @@ let io;
 function setIo(ioInstance) { io = ioInstance; }
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
-const schedules = new Map();
 
 async function checkServerUpdate(server) {
   const db = getDb();
@@ -71,11 +70,12 @@ const USER_CONFIG_DIRS = ['config', 'plugins'];
  * Le serveur est arrêté à ce moment-là : la copie est plus fraîche que le backup pré-update
  * (aucune perte de la progression faite pendant l'installation).
  */
-function copyUserData(oldDir, newDir) {
+async function copyUserData(oldDir, newDir) {
   for (const name of [...backupService.getWorldDirs(oldDir), ...USER_CONFIG_FILES, ...USER_CONFIG_DIRS]) {
     const src = path.join(oldDir, name);
     if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(newDir, name), { recursive: true, force: true });
+    // Asynchrone : copier un gros monde en synchrone figeait toute l'interface plusieurs minutes
+    await fs.promises.cp(src, path.join(newDir, name), { recursive: true, force: true });
   }
 }
 
@@ -96,7 +96,7 @@ async function recreateAndStart(serverId, { start = true } = {}) {
   const db = getDb();
   const fresh = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId);
   const { containerId, containerName } = await dockerService.createServerContainer(fresh);
-  db.prepare('UPDATE servers SET container_id = ?, container_name = ?, status = ? WHERE id = ?')
+  db.prepare('UPDATE servers SET container_id = ?, container_name = ?, status = ?, needs_recreate = 0 WHERE id = ?')
     .run(containerId, containerName, start ? 'starting' : 'stopped', serverId);
   if (start) await dockerService.startContainer(containerId, fresh);
 }
@@ -173,13 +173,13 @@ async function doApplyUpdate(server, updateInfo) {
     fs.renameSync(stagingDir, serverDir);
     swapped = true;
     console.log('[Updater] Reprise du monde et des configs de l\'ancienne installation…');
-    copyUserData(oldDir, serverDir);
+    await copyUserData(oldDir, serverDir);
     fixOwnership(serverDir);
 
     // 5. Nouveau container avec les env vars de la nouvelle version
     await recreateAndStart(server.id, { start: wasRunning });
     writeUpdateState(baseDir, { histId, previous, phase: 'done' });
-    fs.rmSync(oldDir, { recursive: true, force: true });
+    await fs.promises.rm(oldDir, { recursive: true, force: true });
     clearUpdateState(baseDir);
 
     db.prepare('UPDATE update_history SET status = ? WHERE id = ?').run('success', histId);
@@ -298,7 +298,12 @@ async function checkAllServers() {
 
     // Des joueurs connectés : on ne les coupe pas, la mise à jour est retentée au prochain passage
     if (server.status === 'running') {
-      const players = await require('./rcon').getPlayerList(server).then(r => r.names).catch(() => []);
+      // RCON muet : on ne sait pas s'il y a du monde, donc on ne coupe pas le serveur
+      const players = await require('./rcon').getPlayerList(server, { strict: true }).then(r => r.names).catch(() => null);
+      if (!players) {
+        console.log(`[Updater] ${server.name} : liste des joueurs indisponible, mise à jour reportée`);
+        continue;
+      }
       if (players.length) {
         console.log(`[Updater] ${server.name} : ${players.length} joueur(s) connecté(s), mise à jour reportée`);
         if (io) io.to(`server:${server.id}`).emit('log', {
@@ -318,10 +323,15 @@ async function checkAllServers() {
 }
 
 function scheduleUpdater() {
-  const hours = parseInt(process.env.UPDATE_CHECK_INTERVAL_HOURS || '6', 10);
+  const raw = parseInt(process.env.UPDATE_CHECK_INTERVAL_HOURS || '6', 10);
+  if (raw === 0) {
+    console.log('[Updater] Vérification automatique désactivée (UPDATE_CHECK_INTERVAL_HOURS=0)');
+    return;
+  }
+  // Une valeur hors 1-23 donnait une expression cron invalide et arrêtait le backend au démarrage
+  const hours = Math.min(23, Math.max(1, Number.isNaN(raw) ? 6 : raw));
   const cronExpr = `0 */${hours} * * *`;
-  const job = cron.schedule(cronExpr, checkAllServers, { scheduled: true });
-  schedules.set('global', job);
+  cron.schedule(cronExpr, () => checkAllServers().catch(err => console.error('[Updater]', err.message)));
   console.log(`[Updater] Planifié toutes les ${hours}h (cron: ${cronExpr})`);
 }
 
@@ -359,6 +369,6 @@ function buildCdnUrl(fileId, fileName) {
 }
 
 module.exports = {
-  scheduleUpdater, checkAllServers, checkServerUpdate, applyUpdate, resolveCurseForgeDownloadUrl, setIo,
+  scheduleUpdater, checkServerUpdate, applyUpdate, resolveCurseForgeDownloadUrl, setIo,
   recoverInterruptedUpdates, recreateAndStart,
 };

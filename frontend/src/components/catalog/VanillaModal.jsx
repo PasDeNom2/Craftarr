@@ -13,6 +13,7 @@ import { Rocket, Globe } from 'lucide-react';
 import IconPicker from '../ui/IconPicker';
 import PregenOption from './PregenOption';
 import { nextFreePort, portTakenBy } from '../../utils/ports';
+import { formatBytes, formatRam } from '../../utils/format';
 
 const VERSION_TYPES = [
   { value: 'release', label: 'Release' },
@@ -258,7 +259,7 @@ export default function VanillaModal({ open, onClose }) {
             <div className="flex justify-between mb-1.5">
               <label className="label mb-0">{t('deploy.ram')}</label>
               <span className="text-sm font-semibold text-fg">
-                {form.ram_mb >= 1024 ? `${form.ram_mb / 1024} Go` : `${form.ram_mb} Mo`}
+                {formatRam(form.ram_mb)}
               </span>
             </div>
             <input
@@ -269,7 +270,7 @@ export default function VanillaModal({ open, onClose }) {
               style={{ accentColor: 'var(--accent)' }}
             />
             <div className="flex justify-between text-[11px] text-fg-3 mt-1">
-              <span>512 Mo</span><span>32 Go</span>
+              <span>{formatRam(512)}</span><span>{formatRam(32768)}</span>
             </div>
           </div>
 
@@ -326,8 +327,8 @@ export default function VanillaModal({ open, onClose }) {
                 {worldFile ? (
                   <div className="space-y-1">
                     <p className="text-accent text-sm font-medium">{worldFile.name}</p>
-                    <p className="text-fg-3 text-xs">{(worldFile.size / 1024 / 1024).toFixed(1)} Mo</p>
-                    <button type="button" className="text-xs text-danger hover:text-red-400 transition-colors"
+                    <p className="text-fg-3 text-xs">{formatBytes(worldFile.size)}</p>
+                    <button type="button" className="text-xs text-danger hover:text-danger transition-colors"
                       onClick={e => { e.preventDefault(); setWorldFile(null); }}>
                       {t('deploy.worldRemove')}
                     </button>

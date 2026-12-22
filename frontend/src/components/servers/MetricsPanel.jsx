@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n';
 import { getMetricsHistory } from '../../services/features/metrics-history';
 import Segmented from '../ui/Segmented';
 import { Activity, Users, MemoryStick, Cpu, Gauge } from 'lucide-react';
+import { unitGB, unitMB } from '../../utils/format';
 
 // Les points arrivent via la console (toujours montée sur la page serveur) : l'historique
 // vit dans le store et survit aux changements d'onglet.
@@ -188,7 +189,7 @@ export default function MetricsPanel({ server }) {
     body = (
       <>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <Chart data={chartData} dataKey="memUsed" color="var(--purple)" id="g-ram" label={t('metrics.ramLabel')} unit=" Mo" domain={memDomain} current={ramDisplay} showDate={showDate} />
+          <Chart data={chartData} dataKey="memUsed" color="var(--purple)" id="g-ram" label={t('metrics.ramLabel')} unit={` ${unitMB()}`} domain={memDomain} current={ramDisplay} showDate={showDate} />
           <Chart data={chartData} dataKey="cpu" color="var(--info)" id="g-cpu" label={t('metrics.cpuLabel')} unit=" %" domain={[0, dataMax => Math.max(100, Math.ceil(dataMax))]} current={cpuDisplay} showDate={showDate} />
           <Chart data={chartData} dataKey="tps" color="var(--success)" id="g-tps" label="TPS" domain={[0, 20]} current={tpsDisplay} showDate={showDate} />
           <Chart data={chartData} dataKey="players" color="var(--orange)" id="g-players" label={t('metrics.players')} domain={[0, dataMax => Math.max(4, dataMax + 1)]} current={playersDisplay} showDate={showDate} />
@@ -206,7 +207,7 @@ export default function MetricsPanel({ server }) {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 stagger">
           <StatCard icon={Users} label={t('metrics.players')} value={current?.players?.online ?? '—'} unit={`/ ${maxPlayers}`}
             tone="var(--accent)" progress={current?.players ? (current.players.online / maxPlayers) * 100 : 0} />
-          <StatCard icon={MemoryStick} label={t('metrics.ram')} value={current?.memUsed != null ? (current.memUsed / 1024).toFixed(1) : '—'} unit={`/ ${current?.memLimit ? (current.memLimit / 1024).toFixed(0) : '—'} Go`}
+          <StatCard icon={MemoryStick} label={t('metrics.ram')} value={current?.memUsed != null ? (current.memUsed / 1024).toFixed(1) : '—'} unit={`/ ${current?.memLimit ? (current.memLimit / 1024).toFixed(0) : '—'} ${unitGB()}`}
             tone={memColor} progress={memPct ?? 0} />
           <StatCard icon={Cpu} label={t('metrics.cpu')} value={current?.cpu != null ? current.cpu.toFixed(1) : '—'} unit="%"
             tone={cpuColor} progress={Math.min(100, cpuVal)} />

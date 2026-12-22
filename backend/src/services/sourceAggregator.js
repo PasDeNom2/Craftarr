@@ -63,11 +63,18 @@ async function aggregateSearch(searchParams = {}) {
   let sources = getActiveSources();
   // Filtre par source si spécifié
   if (searchParams.source) {
-    sources = sources.filter(s => s.id === searchParams.source);
+    // Plusieurs sources possibles, séparées par des virgules (cocher les deux ne donnait aucun résultat)
+    const wanted = String(searchParams.source).split(',');
+    sources = sources.filter(s => wanted.includes(s.id));
   }
   const results = await Promise.allSettled(
     sources.map(source => fetchFromSource(source, searchParams))
   );
+
+  // Une source en panne n'empêche pas les autres ; si toutes le sont, l'erreur est affichée
+  const failures = results.filter(r => r.status === 'rejected');
+  for (const f of failures) console.warn('[Catalogue]', f.reason.message);
+  if (failures.length && failures.length === results.length) throw failures[0].reason;
 
   const all = [];
   results.forEach((r, i) => {
@@ -123,4 +130,4 @@ async function getModpackVersions(sourceId, modpackId) {
   return [];
 }
 
-module.exports = { aggregateSearch, getModpackDetail, getModpackVersions, getActiveSources, getSourceApiKey, getCurseForgeKey };
+module.exports = { aggregateSearch, getModpackDetail, getModpackVersions, getSourceApiKey, getCurseForgeKey };

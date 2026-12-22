@@ -438,5 +438,5 @@ module.exports = {
   checkUpdates,
   updateMods,
   invalidateCache,
-  _internals: { cache, targetContext, isCompatibleVersion, selectPrimaryJar, sha1File },
+  _internals: { cache, sha1File },
 };

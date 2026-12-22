@@ -1,5 +1,5 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { getCatalog } from '../services/api';
 import { useI18n } from '../i18n';
 import ModpackCard from '../components/catalog/ModpackCard';
@@ -95,6 +95,8 @@ function FilterPanel({ activeFilters, onToggle, onClear, onClose, filterDefs, t 
   );
 }
 
+const PAGE_SIZE = 40;
+
 export default function CatalogPage() {
   const [query, setQuery] = useState('');
   const [inputValue, setInputValue] = useState('');
@@ -136,20 +138,28 @@ export default function CatalogPage() {
     setActiveFilters({});
   }
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['catalog', query, activeFilters],
-    queryFn: () => getCatalog({
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.data.length ? pages.length * PAGE_SIZE : undefined),
+    queryFn: ({ pageParam }) => getCatalog({
       query,
       mcVersion:  (activeFilters.mcVersion  || []).join(',') || undefined,
       category:   (activeFilters.category   || []).join(',') || undefined,
       loader:     (activeFilters.loader     || []).join(',') || undefined,
       source:     (activeFilters.source     || []).join(',') || undefined,
-      limit: 40,
+      limit: PAGE_SIZE,
+      offset: pageParam,
     }),
     staleTime: 60000,
   });
 
-  const modpacks = data?.data || [];
+  // Une source peut renvoyer deux fois un pack à cheval sur deux pages
+  const modpacks = useMemo(() => {
+    const byKey = new Map();
+    for (const mp of data?.pages.flatMap(p => p.data) || []) byKey.set(`${mp.source}:${mp.id}`, mp);
+    return [...byKey.values()];
+  }, [data]);
 
   const handleSearch = useCallback((e) => {
     e.preventDefault();
@@ -246,7 +256,7 @@ export default function CatalogPage() {
           });
         })}
         {!isLoading && !isError && (
-          <span className="text-[12.5px] text-fg-3 ml-auto">{modpacks.length} {t('catalog.results')}</span>
+          <span className="text-[12.5px] text-fg-3 ml-auto">{modpacks.length}{hasNextPage && '+'} {t('catalog.results')}</span>
         )}
       </div>
 
@@ -279,6 +289,13 @@ export default function CatalogPage() {
               onDetail={setSelectedModpack}
             />
           ))}
+        </div>
+      )}
+      {hasNextPage && !isError && (
+        <div className="flex justify-center mt-6">
+          <button className="btn-secondary" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
+            {isFetchingNextPage ? t('common.loading') : t('catalogMore.load')}
+          </button>
         </div>
       )}
 

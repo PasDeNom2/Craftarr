@@ -1,5 +1,5 @@
 const express = require('express');
-const https = require('https');
+const axios = require('axios');
 const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
@@ -9,16 +9,8 @@ let manifestCache = null;
 let manifestCachedAt = 0;
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
-function fetchManifest() {
-  return new Promise((resolve, reject) => {
-    https.get(MANIFEST_URL, res => {
-      let data = '';
-      res.on('data', chunk => { data += chunk; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
-      });
-    }).on('error', reject);
-  });
+async function fetchManifest() {
+  return (await axios.get(MANIFEST_URL, { timeout: 15000 })).data;
 }
 
 // GET /api/vanilla/versions?type=release|snapshot|all

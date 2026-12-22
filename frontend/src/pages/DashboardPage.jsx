@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import clsx from 'clsx';
 import { Plus, Play, Square, Copy, ChevronRight, Compass, Box, Loader2 } from 'lucide-react';
-import { useServerStore } from '../store';
+import { useAuthStore, useServerStore } from '../store';
 import { useI18n } from '../i18n';
 import { startServer, stopServer } from '../services/api';
 import PageHeader, { Page } from '../components/layout/PageHeader';
@@ -13,12 +13,10 @@ import StatusBadge from '../components/ui/StatusBadge';
 import VanillaModal from '../components/catalog/VanillaModal';
 import { statusColor } from '../components/ui/status';
 import { loaderLabel } from '../utils/loaders';
+import { formatRam } from '../utils/format';
+import { copyText } from '../utils/clipboard';
 
 const BUSY = new Set(['installing', 'updating']);
-
-function formatRam(mb) {
-  return mb >= 1024 ? `${Math.round(mb / 102.4) / 10} Go` : `${mb} Mo`;
-}
 
 function serverAddress(server) {
   return server.join_address || `${window.location.hostname}${server.port === 25565 ? '' : `:${server.port}`}`;
@@ -44,8 +42,9 @@ function ServerRow({ server }) {
   const updateServer = useServerStore(s => s.updateServer);
   const [pending, setPending] = useState(false);
 
-  const canStart = ['stopped', 'error'].includes(server.status) && server.container_id;
-  const canStop = ['running', 'starting'].includes(server.status);
+  const canPower = server.my_perms?.includes('power') ?? true;
+  const canStart = canPower && ['stopped', 'error'].includes(server.status) && server.container_id;
+  const canStop = canPower && ['running', 'starting'].includes(server.status);
   const address = serverAddress(server);
 
   async function act(e, kind) {
@@ -64,7 +63,7 @@ function ServerRow({ server }) {
 
   async function copy(e) {
     e.stopPropagation();
-    try { await navigator.clipboard.writeText(address); toast.success(t('server.addressCopied', { address })); }
+    try { await copyText(address); toast.success(t('server.addressCopied', { address })); }
     catch { toast(address); }
   }
 
@@ -76,7 +75,7 @@ function ServerRow({ server }) {
       role="link"
       tabIndex={0}
       onClick={() => navigate(`/servers/${server.id}`)}
-      onKeyDown={e => { if (e.key === 'Enter') navigate(`/servers/${server.id}`); }}
+      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) navigate(`/servers/${server.id}`); }}
       className="group grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_88px_120px] items-center gap-4 px-5 h-[68px] cursor-pointer row-hover border-b border-line last:border-b-0"
     >
       <div className="flex items-center gap-3 min-w-0">
@@ -127,7 +126,8 @@ function ServerRow({ server }) {
 
 export default function DashboardPage() {
   const { t } = useI18n();
-  const servers = useServerStore(s => s.servers);
+  const { servers, loaded } = useServerStore();
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const [vanillaOpen, setVanillaOpen] = useState(false);
 
   const count = (pred) => servers.filter(pred).length;
@@ -136,7 +136,8 @@ export default function DashboardPage() {
   const errors = count(s => s.status === 'error');
   const totalRam = servers.filter(s => ['running', 'starting'].includes(s.status)).reduce((a, s) => a + (s.ram_mb || 0), 0);
 
-  const actions = (
+  // Créer un serveur est réservé aux administrateurs
+  const actions = isAdmin && (
     <>
       <button className="btn-secondary" onClick={() => setVanillaOpen(true)}>
         <Box size={14} strokeWidth={1.75} /> {t('catalog.vanillaServer')}
@@ -151,7 +152,9 @@ export default function DashboardPage() {
     <Page>
       <PageHeader title={t('dashboard.title')} description={t('dashboard.subtitle')} actions={servers.length > 0 && actions} />
 
-      {servers.length === 0 ? (
+      {!loaded ? (
+        <div className="space-y-6"><div className="skeleton h-[88px]" /><div className="skeleton h-52" /></div>
+      ) : servers.length === 0 ? (
         <div className="card !p-0 flex flex-col items-center text-center py-16 px-6">
           <div className="w-12 h-12 rounded-xl border border-line-strong flex items-center justify-center mb-5">
             <Compass size={22} strokeWidth={1.5} className="text-fg-2" />

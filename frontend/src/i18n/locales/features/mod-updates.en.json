@@ -7,7 +7,6 @@
     "badge": "Update",
     "badgeTitle": "Update available: {from} → {to}",
     "untracked": "untracked",
-    "upToDate": "up to date",
     "foundCount": "{count} update(s) available",
     "noneFound": "All tracked mods are up to date",
     "confirmAllTitle": "Update all ({count})",

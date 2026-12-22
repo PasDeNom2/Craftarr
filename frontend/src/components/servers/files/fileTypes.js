@@ -69,13 +69,5 @@ export function iconOf(entry) {
   return { Icon: File, color: 'var(--fg-3)' };
 }
 
-export function formatSize(bytes) {
-  if (bytes == null) return '';
-  if (bytes < 1024) return `${bytes} o`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} Go`;
-}
-
 export const joinPath = (dir, name) => (dir ? `${dir}/${name}` : name);
 export const parentOf = (p) => p.split('/').slice(0, -1).join('/');

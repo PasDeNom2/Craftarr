@@ -17,13 +17,8 @@ import ConfirmDialog from '../ui/ConfirmDialog';
 import Segmented from '../ui/Segmented';
 import SourceBadge from '../ui/SourceBadge';
 import { LOADER_LABEL, isPluginLoader } from '../../utils/loaders';
+import { formatCount } from '../../utils/format';
 
-
-function formatCount(n) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n || 0);
-}
 
 /** Message d'erreur API lisible. */
 const errMsg = (err, fallback) => err.response?.data?.error || err.message || fallback;
@@ -194,11 +189,24 @@ export default function ModsPanel({ server }) {
     [updatesData],
   );
 
+  const [view, setView] = useState('all');
+  const views = useMemo(() => {
+    const updatable = new Set(updatableMods.map(m => m.file));
+    return {
+      all: mods,
+      updates: mods.filter(m => updatable.has(m.file)),
+      disabled: mods.filter(m => !m.enabled),
+      client: mods.filter(m => m.clientOnly),
+    };
+  }, [mods, updatableMods]);
+  const activeView = views[view].length ? view : 'all';
+
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return mods;
-    return mods.filter(m => `${m.name} ${m.file} ${m.modId || ''}`.toLowerCase().includes(q));
-  }, [mods, filter]);
+    const list = views[activeView];
+    if (!q) return list;
+    return list.filter(m => `${m.name} ${m.file} ${m.modId || ''}`.toLowerCase().includes(q));
+  }, [views, activeView, filter]);
   const disabledCount = mods.filter(m => !m.enabled).length;
 
   function changed(result) {
@@ -435,6 +443,16 @@ export default function ModsPanel({ server }) {
         </div>
       )}
 
+      {/* Vues : seulement celles qui contiennent quelque chose */}
+      {Object.keys(views).some(id => id !== 'all' && views[id].length > 0) && (
+        <div className="overflow-x-auto">
+          <Segmented
+            size="sm" value={activeView} onChange={setView}
+            items={Object.keys(views).filter(id => id === 'all' || views[id].length).map(id => ({ id, label: `${t(`modList.filters.${id}`)} · ${views[id].length}` }))}
+          />
+        </div>
+      )}
+
       {/* Liste */}
       <div className="card !p-0 overflow-hidden">
         {isLoading ? (
@@ -459,17 +477,17 @@ export default function ModsPanel({ server }) {
               {shown.map(mod => {
                 const upd = mod.enabled ? updateByFile.get(mod.file) : null;
                 return (
-                  <li key={mod.file} className={clsx('grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 py-2.5 items-center row-hover', !mod.enabled && 'opacity-55')}>
+                  <li key={mod.file} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 58px' }} className={clsx('grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 py-2.5 items-center row-hover', !mod.enabled && 'opacity-55')}>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <p className="text-[13.5px] text-fg truncate">{mod.name}</p>
                         {upd?.status === 'update_available' && (
                           <span
-                            className="badge gap-1 text-[11px] font-mono shrink-0"
+                            className="badge gap-1 text-[11px] font-mono max-w-full min-w-0"
                             style={{ background: 'rgba(var(--info-rgb), 0.12)', color: 'var(--info)', border: '1px solid rgba(var(--info-rgb), 0.28)' }}
                             title={t('modUpdates.badgeTitle', { from: upd.currentVersion || mod.version || '?', to: upd.latestVersion || '?' })}
                           >
-                            {t('modUpdates.badge')} · {upd.currentVersion || mod.version || '?'} → {upd.latestVersion}
+                            <span className="truncate">{t('modUpdates.badge')} · {upd.currentVersion || mod.version || '?'} → {upd.latestVersion}</span>
                           </span>
                         )}
                         {upd?.status === 'untracked' && (

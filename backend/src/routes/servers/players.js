@@ -6,11 +6,17 @@ const { getDb } = require('../../config/database');
 const authMiddleware = require('../../middleware/auth');
 const { DATA_PATH } = require('./common');
 const playerData = require('../../services/playerData');
+const playerFiles = require('../../services/playerFiles');
+const rcon = require('../../services/rcon');
 
 // Durée d'une session en secondes (session ouverte = jusqu'à maintenant)
 const DURATION_SQL = "(strftime('%s', COALESCE(left_at, datetime('now'))) - strftime('%s', joined_at))";
 
 const router = express.Router();
+
+// Le pseudo finit dans une commande console : format vérifié sur toutes les routes
+const badName = () => Object.assign(new Error('Pseudo invalide'), { status: 400 });
+router.param('username', (req, res, next, username) => next(playerFiles.NAME_RE.test(username) ? undefined : badName()));
 
 // ─── Players ──────────────────────────────────────────────────────────────────
 
@@ -20,8 +26,7 @@ function syncOpsFromFile(serverId) {
     const db = getDb();
     const opsPath = path.join(DATA_PATH, 'servers', serverId, 'server', 'ops.json');
     if (!fs.existsSync(opsPath)) return;
-    const ops = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
-    const opNames = new Set(ops.map(o => (o.name || '').toLowerCase()));
+    const opNames = new Set(playerFiles.readList(serverId, 'ops.json').map(o => (o.name || '').toLowerCase()));
     // Reset all then set ops
     db.prepare('UPDATE players SET is_op = 0 WHERE server_id = ?').run(serverId);
     for (const name of opNames) {
@@ -144,199 +149,93 @@ router.get('/:id/players/:username/events', authMiddleware, (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-// POST /api/servers/:id/players/:username/kick
-router.post('/:id/players/:username/kick', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const { reason = 'Kicked by admin' } = req.body;
-    const rcon = require('../../services/rcon');
-    await rcon.sendCommand(server, `kick ${req.params.username} ${reason}`);
-    db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'kick', ?)`).run(req.params.id, req.params.username, reason);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
+// ─── Actions ──────────────────────────────────────────────────────────────────
 
-// POST /api/servers/:id/players/:username/warn
-router.post('/:id/players/:username/warn', authMiddleware, async (req, res, next) => {
+/** Route sur un serveur existant ; les erreurs (RCON compris) remontent à l'interface. */
+const onServer = fn => async (req, res, next) => {
   try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+    const server = getDb().prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
     if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const { reason = 'Warning from admin' } = req.body;
-    const rcon = require('../../services/rcon');
-    // Send warning message in-game if server is running
-    if (server.status === 'running') {
-      await rcon.sendCommand(server, `tell ${req.params.username} [WARNING] ${reason}`).catch(() => {});
-    }
-    db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'warn', ?)`).run(req.params.id, req.params.username, reason);
-    res.json({ ok: true });
+    const extra = await fn(server, req.params.username, req);
+    res.json({ ok: true, ...extra });
   } catch (err) { next(err); }
-});
+};
+
+// En marche (ou en démarrage), Minecraft possède ops.json / whitelist.json / banned-players.json
+const isUp = server => ['running', 'starting'].includes(server.status);
+const reasonOf = (req, fallback) => String(req.body?.reason || fallback).replace(/[\r\n]+/g, ' ').slice(0, 200);
+const recordEvent = (server, username, type, detail = null) => getDb()
+  .prepare('INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, ?, ?)').run(server.id, username, type, detail);
+
+// POST /api/servers/:id/players/:username/kick
+router.post('/:id/players/:username/kick', authMiddleware, onServer(async (server, username, req) => {
+  const reason = reasonOf(req, 'Kicked by admin');
+  await rcon.sendCommand(server, `kick ${username} ${reason}`);
+  recordEvent(server, username, 'kick', reason);
+}));
+
+// POST /api/servers/:id/players/:username/warn — message en jeu si le serveur tourne, toujours historisé
+router.post('/:id/players/:username/warn', authMiddleware, onServer(async (server, username, req) => {
+  const reason = reasonOf(req, 'Warning from admin');
+  if (isUp(server)) await rcon.sendCommand(server, `tell ${username} [WARNING] ${reason}`);
+  recordEvent(server, username, 'warn', reason);
+}));
 
 // POST /api/servers/:id/players/:username/ban
-router.post('/:id/players/:username/ban', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const { reason = 'Banned by admin' } = req.body;
-    const rcon = require('../../services/rcon');
-    if (server.status === 'running') {
-      await rcon.sendCommand(server, `ban ${req.params.username} ${reason}`).catch(() => {});
-    }
-    db.prepare('UPDATE players SET is_banned = 1, ban_reason = ? WHERE server_id = ? AND username = ?').run(reason, req.params.id, req.params.username);
-    db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'ban', ?)`).run(req.params.id, req.params.username, reason);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
-
-function writeOpsFile(serverId, ops) {
-  try {
-    const opsPath = path.join(DATA_PATH, 'servers', serverId, 'server', 'ops.json');
-    fs.writeFileSync(opsPath, JSON.stringify(ops, null, 2));
-  } catch {}
-}
-
-function readOpsFile(serverId) {
-  try {
-    const opsPath = path.join(DATA_PATH, 'servers', serverId, 'server', 'ops.json');
-    if (!fs.existsSync(opsPath)) return [];
-    return JSON.parse(fs.readFileSync(opsPath, 'utf8'));
-  } catch { return []; }
-}
-
-// POST /api/servers/:id/players/:username/op
-router.post('/:id/players/:username/op', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const username = req.params.username;
-    const rcon = require('../../services/rcon');
-    if (server.status === 'running') {
-      await rcon.sendCommand(server, `op ${username}`).catch(() => {});
-    }
-    // Mettre à jour ops.json directement pour rester cohérent avec syncOpsFromFile
-    const ops = readOpsFile(req.params.id);
-    if (!ops.some(o => o.name?.toLowerCase() === username.toLowerCase())) {
-      ops.push({ uuid: '', name: username, level: 4, bypassesPlayerLimit: false });
-      writeOpsFile(req.params.id, ops);
-    }
-    db.prepare('UPDATE players SET is_op = 1 WHERE server_id = ? AND username = ?').run(req.params.id, username);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
-
-// DELETE /api/servers/:id/players/:username/op
-router.delete('/:id/players/:username/op', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const username = req.params.username;
-    const rcon = require('../../services/rcon');
-    if (server.status === 'running') {
-      await rcon.sendCommand(server, `deop ${username}`).catch(() => {});
-    }
-    // Retirer du ops.json immédiatement pour que syncOpsFromFile ne remette pas is_op=1
-    const ops = readOpsFile(req.params.id).filter(o => o.name?.toLowerCase() !== username.toLowerCase());
-    writeOpsFile(req.params.id, ops);
-    db.prepare('UPDATE players SET is_op = 0 WHERE server_id = ? AND username = ?').run(req.params.id, username);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
+router.post('/:id/players/:username/ban', authMiddleware, onServer(async (server, username, req) => {
+  const reason = reasonOf(req, 'Banned by admin');
+  if (isUp(server)) await rcon.sendCommand(server, `ban ${username} ${reason}`);
+  else {
+    const created = `${new Date().toISOString().slice(0, 19).replace('T', ' ')} +0000`;
+    await playerFiles.add(server, 'banned-players.json', username, { created, source: 'Craftarr', expires: 'forever', reason });
+  }
+  getDb().prepare('UPDATE players SET is_banned = 1, ban_reason = ? WHERE server_id = ? AND username = ?').run(reason, server.id, username);
+  recordEvent(server, username, 'ban', reason);
+}));
 
 // DELETE /api/servers/:id/players/:username/ban
-router.delete('/:id/players/:username/ban', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    const rcon = require('../../services/rcon');
-    if (server.status === 'running') {
-      await rcon.sendCommand(server, `pardon ${req.params.username}`).catch(() => {});
-    }
-    db.prepare('UPDATE players SET is_banned = 0, ban_reason = NULL WHERE server_id = ? AND username = ?').run(req.params.id, req.params.username);
-    db.prepare(`INSERT INTO player_events (server_id, player_name, type, detail) VALUES (?, ?, 'unban', NULL)`).run(req.params.id, req.params.username);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
+router.delete('/:id/players/:username/ban', authMiddleware, onServer(async (server, username) => {
+  if (isUp(server)) await rcon.sendCommand(server, `pardon ${username}`);
+  else playerFiles.remove(server, 'banned-players.json', username);
+  getDb().prepare('UPDATE players SET is_banned = 0, ban_reason = NULL WHERE server_id = ? AND username = ?').run(server.id, username);
+  recordEvent(server, username, 'unban');
+}));
+
+// POST /api/servers/:id/players/:username/op
+router.post('/:id/players/:username/op', authMiddleware, onServer(async (server, username) => {
+  if (isUp(server)) await rcon.sendCommand(server, `op ${username}`);
+  else await playerFiles.add(server, 'ops.json', username, { level: 4, bypassesPlayerLimit: false });
+  getDb().prepare('UPDATE players SET is_op = 1 WHERE server_id = ? AND username = ?').run(server.id, username);
+}));
+
+// DELETE /api/servers/:id/players/:username/op
+router.delete('/:id/players/:username/op', authMiddleware, onServer(async (server, username) => {
+  if (isUp(server)) await rcon.sendCommand(server, `deop ${username}`);
+  else playerFiles.remove(server, 'ops.json', username);
+  getDb().prepare('UPDATE players SET is_op = 0 WHERE server_id = ? AND username = ?').run(server.id, username);
+}));
 
 // GET /api/servers/:id/whitelist
 router.get('/:id/whitelist', authMiddleware, (req, res) => {
-  const db = getDb();
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-  if (!server) return res.status(404).json({ error: 'Not found' });
-  const whitelistPath = path.join(DATA_PATH, 'servers', server.id, 'server', 'whitelist.json');
-  try {
-    const data = fs.existsSync(whitelistPath) ? JSON.parse(fs.readFileSync(whitelistPath, 'utf8')) : [];
-    res.json(data);
-  } catch {
-    res.json([]);
-  }
+  const server = getDb().prepare('SELECT id FROM servers WHERE id = ?').get(req.params.id);
+  if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
+  res.json(playerFiles.readList(server.id, 'whitelist.json'));
 });
 
-// POST /api/servers/:id/whitelist
-router.post('/:id/whitelist', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Not found' });
-    const { username } = req.body;
-    if (!username) return res.status(400).json({ error: 'username required' });
-
-    // Fetch UUID from Mojang
-    let uuid = '00000000-0000-0000-0000-000000000000';
-    try {
-      const mojang = await fetch(`https://api.mojang.com/users/profiles/minecraft/${username}`);
-      if (mojang.ok) {
-        const data = await mojang.json();
-        const raw = data.id;
-        uuid = `${raw.slice(0,8)}-${raw.slice(8,12)}-${raw.slice(12,16)}-${raw.slice(16,20)}-${raw.slice(20)}`;
-      }
-    } catch { /* offline mode — keep zeroed UUID */ }
-
-    const whitelistPath = path.join(DATA_PATH, 'servers', server.id, 'server', 'whitelist.json');
-    let list = [];
-    try { list = fs.existsSync(whitelistPath) ? JSON.parse(fs.readFileSync(whitelistPath, 'utf8')) : []; } catch { list = []; }
-    if (!list.find(p => p.name.toLowerCase() === username.toLowerCase())) {
-      list.push({ uuid, name: username });
-      fs.mkdirSync(path.dirname(whitelistPath), { recursive: true });
-      fs.writeFileSync(whitelistPath, JSON.stringify(list, null, 2));
-    }
-
-    if (server.status === 'running') {
-      const rcon = require('../../services/rcon');
-      await rcon.sendCommand(server, `whitelist add ${username}`).catch(() => {});
-    }
-
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
+// POST /api/servers/:id/whitelist { username }
+router.post('/:id/whitelist', authMiddleware, onServer(async (server, _, req) => {
+  const username = String(req.body?.username || '').trim();
+  if (!playerFiles.NAME_RE.test(username)) throw badName();
+  if (isUp(server)) {
+    const reply = await rcon.sendCommand(server, `whitelist add ${username}`);
+    if (/does not exist/i.test(reply)) throw Object.assign(new Error(`Aucun compte Minecraft nommé « ${username} »`), { status: 404 });
+  } else await playerFiles.add(server, 'whitelist.json', username);
+}));
 
 // DELETE /api/servers/:id/whitelist/:username
-router.delete('/:id/whitelist/:username', authMiddleware, async (req, res, next) => {
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Not found' });
-    const { username } = req.params;
-
-    const whitelistPath = path.join(DATA_PATH, 'servers', server.id, 'server', 'whitelist.json');
-    let list = [];
-    try { list = fs.existsSync(whitelistPath) ? JSON.parse(fs.readFileSync(whitelistPath, 'utf8')) : []; } catch { list = []; }
-    list = list.filter(p => p.name.toLowerCase() !== username.toLowerCase());
-    fs.writeFileSync(whitelistPath, JSON.stringify(list, null, 2));
-
-    if (server.status === 'running') {
-      const rcon = require('../../services/rcon');
-      await rcon.sendCommand(server, `whitelist remove ${username}`).catch(() => {});
-    }
-
-    res.json({ ok: true });
-  } catch (err) { next(err); }
-});
+router.delete('/:id/whitelist/:username', authMiddleware, onServer(async (server, username) => {
+  if (isUp(server)) await rcon.sendCommand(server, `whitelist remove ${username}`);
+  else playerFiles.remove(server, 'whitelist.json', username);
+}));
 
 module.exports = router;

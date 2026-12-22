@@ -253,7 +253,6 @@ function sleep(ms) {
  */
 async function executePowerAction(serverId, action) {
   const db = getDb();
-  const dockerService = require('./docker');
   const serverLock = require('./serverLock');
   const events = require('./events');
 
@@ -265,51 +264,13 @@ async function executePowerAction(serverId, action) {
     }
     if (!server.container_id) throw new Error('Container non créé');
 
-    if (action === 'stop') {
-      await dockerService.stopContainer(server.container_id);
-      db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('stopped', server.id);
-      db.prepare('UPDATE players SET is_online = 0 WHERE server_id = ?').run(server.id);
-      if (currentIo) currentIo.emit('server:status', { serverId: server.id, status: 'stopped' });
-      events.emit('server:power', { serverId: server.id, action: 'stop' });
-      return;
+    if (!['start', 'stop', 'restart'].includes(action)) throw new Error(`Action power inconnue : ${action}`);
+    await require('./power')[action](server);
+    if (currentIo) {
+      if (action !== 'stop') require('../websocket/logs').startLogStream(currentIo, server.id);
+      currentIo.emit('server:status', { serverId: server.id, status: action === 'stop' ? 'stopped' : 'starting' });
     }
-
-    if (action === 'start' || action === 'restart') {
-      if (server.needs_recreate) {
-        if (server.container_id) {
-          await dockerService.removeContainer(server.container_id).catch(() => {});
-        }
-        db.prepare("UPDATE servers SET container_id = NULL, container_name = NULL, status = 'stopped' WHERE id = ?")
-          .run(server.id);
-        const fresh = db.prepare('SELECT * FROM servers WHERE id = ?').get(server.id);
-        let created;
-        try {
-          created = await dockerService.createServerContainer(fresh);
-        } catch (err) {
-          db.prepare("UPDATE servers SET status = 'error' WHERE id = ?").run(server.id);
-          throw err;
-        }
-        db.prepare('UPDATE servers SET container_id = ?, container_name = ?, needs_recreate = 0 WHERE id = ?')
-          .run(created.containerId, created.containerName, server.id);
-        const ready = db.prepare('SELECT * FROM servers WHERE id = ?').get(server.id);
-        await dockerService.startContainer(created.containerId, ready);
-        db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-        if (currentIo) require('../websocket/logs').startLogStream(currentIo, server.id);
-      } else if (action === 'start') {
-        await dockerService.startContainer(server.container_id, server);
-        db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-        if (currentIo) require('../websocket/logs').startLogStream(currentIo, server.id);
-      } else {
-        await dockerService.restartContainer(server.container_id, server);
-        db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-        if (currentIo) require('../websocket/logs').startLogStream(currentIo, server.id);
-      }
-      if (currentIo) currentIo.emit('server:status', { serverId: server.id, status: 'starting' });
-      events.emit('server:power', { serverId: server.id, action });
-      return;
-    }
-
-    throw new Error(`Action power inconnue : ${action}`);
+    events.emit('server:power', { serverId: server.id, action });
   });
 }
 
@@ -332,6 +293,7 @@ async function runStep(server, step) {
       return;
     case 'backup':
       await backupService.createBackup(server, 'scheduled');
+      await backupService.cleanOldBackups(server.id);
       return;
     default:
       throw new Error(`Type d'étape inconnu : ${step.type}`);

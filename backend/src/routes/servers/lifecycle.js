@@ -18,19 +18,10 @@ const serverLock = require('../../services/serverLock');
 const validate = require('../../services/validate');
 const { requireIdle } = serverLock;
 const events = require('../../services/events');
+const power = require('../../services/power');
 
 /** Rayon de pré-génération borné (blocs) */
 const clampRadius = r => Math.max(500, Math.min(20000, Math.round(+r || 3000)));
-
-/** Exécute un appel Docker en marquant les erreurs comme exposables à l'UI. */
-async function dockerCall(fn) {
-  try {
-    return await fn();
-  } catch (err) {
-    err.expose = true;
-    throw err;
-  }
-}
 
 const router = express.Router();
 
@@ -252,122 +243,38 @@ router.post('/:id/recreate', authMiddleware, requireIdle, async (req, res, next)
   }
 });
 
-/**
- * Supprime l'ancien container, efface ses identifiants en base puis crée le nouveau.
- * En cas d'échec de création, passe le serveur en erreur avant de relancer l'exception.
- */
-async function recreateContainer(db, server) {
-  if (server.container_id) {
-    await dockerService.removeContainer(server.container_id).catch(() => {});
-  }
-
-  db.prepare("UPDATE servers SET container_id = NULL, container_name = NULL, status = 'stopped' WHERE id = ?").run(server.id);
-  const fresh = db.prepare('SELECT * FROM servers WHERE id = ?').get(server.id);
-
-  let created;
-  try {
-    created = await dockerCall(() => dockerService.createServerContainer(fresh));
-  } catch (err) {
-    db.prepare("UPDATE servers SET status = 'error' WHERE id = ?").run(server.id);
-    throw err;
-  }
-
-  db.prepare('UPDATE servers SET container_id = ?, container_name = ?, needs_recreate = 0 WHERE id = ?')
-    .run(created.containerId, created.containerName, server.id);
-  return { ...created, server: fresh };
-}
-
 async function recreate(req, res) {
-  const db = getDb();
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+  const server = getDb().prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
   if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
 
   // Recréation avec les paramètres actuels (incluant CF_API_KEY, RAM, port)
-  const { containerId, server: fresh } = await recreateContainer(db, server);
-  await dockerCall(() => dockerService.startContainer(containerId, fresh));
-  db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
+  await power.recreate(server);
   startLogStream(req.app.get('io'), server.id);
   events.emit('server:power', { serverId: server.id, action: 'recreate', userId: req.user?.id });
   res.json({ ok: true, status: 'starting' });
 }
 
-// POST /api/servers/:id/start
-router.post('/:id/start', authMiddleware, requireIdle, async (req, res, next) => {
-  const release = serverLock.acquire(req.params.id, 'démarrage');
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    if (!server.container_id) return res.status(400).json({ error: 'Container non créé' });
+// POST /api/servers/:id/start | stop | restart
+for (const [action, label] of [['start', 'démarrage'], ['stop', 'arrêt'], ['restart', 'redémarrage']]) {
+  router.post(`/:id/${action}`, authMiddleware, requireIdle, async (req, res, next) => {
+    try {
+      await serverLock.withLock(req.params.id, label, async () => {
+        const server = getDb().prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
+        if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
+        if (!server.container_id) return res.status(400).json({ error: 'Container non créé' });
 
-    if (server.needs_recreate) {
-      // Recréer le container pour appliquer les nouveaux paramètres
-      const { containerId, server: fresh } = await recreateContainer(db, server);
-      await dockerCall(() => dockerService.startContainer(containerId, fresh));
-      db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-    } else {
-      await dockerCall(() => dockerService.startContainer(server.container_id, server));
-      db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
+        await power[action](server);
+        // Après un redémarrage aussi : sans flux, la ligne « Done » était manquée et le serveur
+        // restait affiché « Démarrage »
+        if (action !== 'stop') startLogStream(req.app.get('io'), server.id);
+        events.emit('server:power', { serverId: server.id, action, userId: req.user?.id });
+        res.json({ ok: true, status: action === 'stop' ? 'stopped' : 'starting' });
+      });
+    } catch (err) {
+      next(err);
     }
-    startLogStream(req.app.get('io'), server.id);
-    events.emit('server:power', { serverId: server.id, action: 'start', userId: req.user?.id });
-    res.json({ ok: true, status: 'starting' });
-  } catch (err) {
-    next(err);
-  } finally {
-    release();
-  }
-});
-
-// POST /api/servers/:id/stop
-router.post('/:id/stop', authMiddleware, requireIdle, async (req, res, next) => {
-  const release = serverLock.acquire(req.params.id, 'arrêt');
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    if (!server.container_id) return res.status(400).json({ error: 'Container non créé' });
-
-    await dockerCall(() => dockerService.stopContainer(server.container_id));
-    db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('stopped', server.id);
-    db.prepare('UPDATE players SET is_online = 0 WHERE server_id = ?').run(server.id);
-    events.emit('server:power', { serverId: server.id, action: 'stop', userId: req.user?.id });
-    res.json({ ok: true, status: 'stopped' });
-  } catch (err) {
-    next(err);
-  } finally {
-    release();
-  }
-});
-
-// POST /api/servers/:id/restart
-router.post('/:id/restart', authMiddleware, requireIdle, async (req, res, next) => {
-  const release = serverLock.acquire(req.params.id, 'redémarrage');
-  try {
-    const db = getDb();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(req.params.id);
-    if (!server) return res.status(404).json({ error: 'Serveur introuvable' });
-    if (!server.container_id) return res.status(400).json({ error: 'Container non créé' });
-
-    if (server.needs_recreate) {
-      // Arrêter + recréer le container pour appliquer les nouveaux paramètres
-      const { containerId, server: fresh } = await recreateContainer(db, server);
-      await dockerCall(() => dockerService.startContainer(containerId, fresh));
-      db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-      startLogStream(req.app.get('io'), server.id);
-    } else {
-      await dockerCall(() => dockerService.restartContainer(server.container_id, server));
-      // « starting » : le flux de logs repasse en « running » sur la ligne Done (avant : en ligne trop tôt)
-      db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('starting', server.id);
-    }
-    events.emit('server:power', { serverId: server.id, action: 'restart', userId: req.user?.id });
-    res.json({ ok: true, status: 'starting' });
-  } catch (err) {
-    next(err);
-  } finally {
-    release();
-  }
-});
+  });
+}
 
 // POST /api/servers/:id/backup
 router.post('/:id/backup', authMiddleware, requireIdle, async (req, res, next) => {
@@ -418,7 +325,7 @@ router.delete('/:id', authMiddleware, requireIdle, async (req, res, next) => {
       // Plus de "nettoyage des dossiers orphelins" : une base réinitialisée ou désynchronisée
       // aurait fait effacer TOUS les serveurs du disque.
       const serverDir = path.join(DATA_PATH, 'servers', server.id);
-      try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch (e) {
+      try { await fs.promises.rm(serverDir, { recursive: true, force: true }); } catch (e) {
         console.warn(`[Delete] Impossible de supprimer ${serverDir}:`, e.message);
       }
 
@@ -427,7 +334,7 @@ router.delete('/:id', authMiddleware, requireIdle, async (req, res, next) => {
       const backupsDir = backupService.backupsDirFor(server.id);
       let backupsKeptIn = null;
       if (req.query.deleteBackups === 'true') {
-        fs.rmSync(backupsDir, { recursive: true, force: true });
+        await fs.promises.rm(backupsDir, { recursive: true, force: true });
       } else if (fs.existsSync(backupsDir)) {
         backupsKeptIn = backupsDir;
         console.log(`[Delete] Backups de ${server.name} conservés dans ${backupsDir}`);

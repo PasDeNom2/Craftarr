@@ -77,4 +77,4 @@ async function testCustomSource(source) {
   }
 }
 
-module.exports = { fetchCustomSource, mapItem, testCustomSource };
+module.exports = { fetchCustomSource, testCustomSource };

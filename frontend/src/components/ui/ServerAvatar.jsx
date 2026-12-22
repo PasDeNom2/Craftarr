@@ -5,19 +5,21 @@ import { statusColor, STATUS_LIVE } from './status';
 
 /** Icône du serveur (server-icon.png) ou initiale, avec point d'état optionnel. */
 export default function ServerAvatar({ server, size = 32, showDot = true, className }) {
-  const [imgFailed, setImgFailed] = useState(false);
   const iconV = useIconStore(s => s.versions[server.id] || 1);
+  // Version de l'icône qui n'a pas pu se charger : une nouvelle icône est donc réessayée
+  const [failedV, setFailedV] = useState(null);
+  const showIcon = failedV !== iconV && (server.has_icon !== false || iconV > 1);
   const initial = (server.name || '?')[0].toUpperCase();
   const dotSize = size <= 24 ? 7 : size <= 36 ? 8 : 10;
   const radius = Math.max(5, Math.round(size / 4.5));
 
   return (
     <div className={clsx('relative shrink-0 inline-flex', className)} style={{ width: size, height: size }}>
-      {!imgFailed ? (
+      {showIcon ? (
         <img
           src={`/api/servers/${server.id}/icon?v=${iconV}`}
           alt=""
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedV(iconV)}
           style={{ width: size, height: size, borderRadius: radius, objectFit: 'cover', display: 'block', imageRendering: 'pixelated' }}
         />
       ) : (

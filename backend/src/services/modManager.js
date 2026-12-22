@@ -64,25 +64,42 @@ function validModFile(name) {
 }
 
 // ─── Liste ───────────────────────────────────────────────────────────────────
-const infoCache = new Map(); // chemin → { key, info }
+const infoCache = new Map(); // chemin (sans .disabled) → { key, info }
 
 function cachedInfo(file, prefer = null) {
   let st;
   try { st = fs.statSync(file); } catch { return null; }
   const key = `${st.size}:${st.mtimeMs}:${prefer || ''}`;
-  const hit = infoCache.get(file);
+  const cacheKey = file.replace(/\.disabled$/i, '');
+  const hit = infoCache.get(cacheKey);
   if (hit && hit.key === key) return { info: hit.info, st };
   const info = readModInfo(file, { prefer });
-  infoCache.set(file, { key, info });
+  infoCache.set(cacheKey, { key, info });
   return { info, st };
 }
 
-function listMods(server) {
+/**
+ * Lit les jars pas encore en cache en rendant la main régulièrement : ouvrir l'onglet d'un pack de
+ * 400 mods figeait sinon tout le backend (console, métriques, autres utilisateurs).
+ */
+async function warmInfoCache(dir, names, loader) {
+  let sliceStart = Date.now();
+  for (const name of names) {
+    cachedInfo(path.join(dir, name), loader);
+    if (Date.now() - sliceStart > 15) {
+      await new Promise(resolve => setImmediate(resolve));
+      sliceStart = Date.now();
+    }
+  }
+}
+
+async function listMods(server) {
   const { dir } = dirsOf(server);
   const target = targetOf(server);
   const { loader } = target;
   let names = [];
   try { names = fs.readdirSync(dir).filter(validModFile); } catch {}
+  await warmInfoCache(dir, names, loader);
   const list = names.map(file => {
     const abs = path.join(dir, file);
     const { info, st } = cachedInfo(abs, loader) || {};
@@ -406,6 +423,6 @@ function checkUploaded(server, absFile) {
 }
 
 module.exports = {
-  listMods, setEnabled, trashMods, search, installMod, installMissingDependencies, checkUploaded, dirsOf, validModFile, targetOf, isPluginLoader,
+  listMods, setEnabled, trashMods, search, installMod, installMissingDependencies, checkUploaded, dirsOf, validModFile, targetOf,
   _internals: { loaderAccepts, infoCache },
 };

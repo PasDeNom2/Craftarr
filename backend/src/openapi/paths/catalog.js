@@ -45,11 +45,14 @@ module.exports = {
       tags: ['Catalogue'],
       summary: 'Lister les mods inclus dans un modpack',
       security: AUTH_ANY,
-      parameters: [sourceParam, idParam],
+      parameters: [
+        sourceParam, idParam,
+        { name: 'version', in: 'query', description: 'Identifiant de version (la plus récente par défaut)', schema: { type: 'string' } },
+      ],
       responses: {
         200: jsonResp('Liste des mods', {
           type: 'object',
-          properties: { mods: { type: 'array', items: { type: 'object' } }, total: { type: 'integer' } },
+          properties: { mods: { type: 'array', items: { type: 'object' } }, total: { type: 'integer' }, version: { type: 'string' } },
         }),
         404: errResp('Source inconnue'),
         401: stdAuthErrors[401],

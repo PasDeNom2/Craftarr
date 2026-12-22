@@ -1,6 +1,6 @@
 # Ajouter une fonctionnalité à Craftarr (points d'extension)
 
-Craftarr = gestionnaire de serveurs Minecraft (backend Node 22 CommonJS Express 5 + SQLite better-sqlite3 ;
+Craftarr = gestionnaire de serveurs Minecraft (backend Node 24 CommonJS Express 5 + SQLite better-sqlite3 ;
 frontend React 18 + Vite 8 + Tailwind + React Query + Zustand). Containers Minecraft = image itzg/minecraft-server,
 pilotés par dockerode. Interface en français (i18n), commentaires en français.
 

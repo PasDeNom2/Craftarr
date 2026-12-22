@@ -118,4 +118,4 @@ async function readZipJson(url, entryName, knownSize = 0) {
   try { return JSON.parse(buf.toString('utf8')); } catch { return null; }
 }
 
-module.exports = { readZipEntry, readZipJson, _internals: { readEntryByRange } };
+module.exports = { readZipJson, _internals: { readEntryByRange } };

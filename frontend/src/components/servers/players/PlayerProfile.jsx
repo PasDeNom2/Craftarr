@@ -16,6 +16,7 @@ import Segmented from '../../ui/Segmented';
 import { PlayerAvatar, Kpi, BarList, Pill, SectionCard } from './parts';
 import { formatDuration, formatNumber, formatDistance, humanizeId, sessionRanges, dailyActivity, hourly } from './playerUtils';
 import PlayerActions from './PlayerActions';
+import { copyText } from '../../../utils/clipboard';
 
 const EVENT_META = {
   join: { Icon: LogIn, color: 'var(--success)' },
@@ -36,7 +37,7 @@ const DIMENSIONS = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether':
 const GAMEMODES = ['survival', 'creative', 'adventure', 'spectator'];
 
 function copy(text, t) {
-  navigator.clipboard?.writeText(text).then(() => toast.success(t('players.copied')), () => {});
+  copyText(text).then(() => toast.success(t('players.copied')), () => toast.error(t('common.error')));
 }
 
 // ─── Inventaire ───────────────────────────────────────────────

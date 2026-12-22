@@ -47,4 +47,4 @@ function all() {
   return out;
 }
 
-module.exports = { get, set, all, register, KEYS };
+module.exports = { get, set, all, register };

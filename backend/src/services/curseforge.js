@@ -1,5 +1,6 @@
 const axios = require('axios');
 const { isMcVersion } = require('./mcVersion');
+const { cached } = require('./modListCache');
 
 const BASE_URL = 'https://api.curseforge.com';
 const MINECRAFT_GAME_ID = 432;
@@ -19,6 +20,8 @@ const CF_CATEGORY_IDS = {
   'lightweight':  5128,
   'sci-fi':       4695,
 };
+
+const CF_LOADER_TYPES = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
 function createClient(apiKey) {
   return axios.create({
@@ -50,7 +53,9 @@ async function searchModpacks(apiKey, { query = '', mcVersion, loader, category,
     const catId = cats.map(c => CF_CATEGORY_IDS[c]).find(Boolean);
     if (catId) params.categoryId = catId;
   }
-  // CurseForge ne filtre pas par loader nativement
+  // Un seul loader accepté, et uniquement avec une version de Minecraft
+  const loaderType = loader && mcVersion && CF_LOADER_TYPES[loader.split(',')[0].trim()];
+  if (loaderType) params.modLoaderType = loaderType;
 
   const res = await client.get('/v1/mods/search', { params });
   return {
@@ -220,54 +225,48 @@ function extractMcVersions(indexes) {
   return [...versions];
 }
 
-async function getModList(apiKey, modpackId) {
-  if (!apiKey) return [];
+// Classes CurseForge présentes dans un manifest, en plus des mods (6)
+const CONTENT_KINDS = { 12: 'resourcepack', 6552: 'shader', 6945: 'datapack' };
 
-  const modListCache = require('./modListCache');
-  const cacheKey = `curseforge:${modpackId}`;
-  const cached = modListCache.get(cacheKey);
-  if (cached) return cached;
+const unreadablePack = () => Object.assign(
+  new Error('Le contenu de ce modpack est illisible (format inhabituel ou source indisponible)'),
+  { status: 502, expose: true },
+);
 
-  const client = createClient(apiKey);
+/** Contenu d'un modpack, pour une version donnée ou la plus récente : { version, mods }. */
+async function getModList(apiKey, modpackId, versionId = null) {
+  if (!apiKey) throw Object.assign(new Error('Clé API CurseForge manquante (Paramètres → Sources)'), { status: 400 });
+  return cached(`curseforge:${modpackId}:${versionId || 'latest'}`, () => loadModList(createClient(apiKey), modpackId, versionId));
+}
 
-  // 1. Récupère les fichiers du modpack
-  const files = await getModpackFiles(apiKey, modpackId);
-  const latest = files.find(f => !f.isServerPack);
-  if (!latest) return [];
-
-  // 2. Télécharge et parse uniquement manifest.json via Range requests
-  const manifest = await getClientManifest(latest);
-  if (!manifest) return [];
-
-  const projectIds = (manifest.files || []).map(f => f.projectID).filter(Boolean);
-  if (!projectIds.length) return [];
-
-  // 3. Batch fetch en parallèle
-  const batches = [];
-  for (let i = 0; i < projectIds.length; i += 50) batches.push(projectIds.slice(i, i + 50));
-
-  const results = await Promise.allSettled(
-    batches.map(batch => client.post('/v1/mods', { modIds: batch }))
-  );
-
-  const mods = [];
-  for (const r of results) {
-    if (r.status === 'fulfilled') {
-      mods.push(...(r.value.data?.data || []).map(m => ({
-        id: String(m.id),
-        name: m.name,
-        summary: m.summary || '',
-        thumbnailUrl: m.logo?.thumbnailUrl || m.logo?.url || null,
-        downloadCount: m.downloadCount || 0,
-        slug: m.slug || null,
-        websiteUrl: m.links?.websiteUrl || null,
-      })));
-    }
+async function loadModList(client, modpackId, versionId) {
+  let file;
+  if (versionId) {
+    file = normalizeFile((await client.get(`/v1/mods/${modpackId}/files/${versionId}`)).data.data);
+  } else {
+    // Une page suffit : l'API renvoie les fichiers du plus récent au plus ancien
+    const { data } = await client.get(`/v1/mods/${modpackId}/files`, { params: { pageSize: 50 } });
+    file = data.data.map(normalizeFile).filter(f => !f.isServerPack)
+      .sort((a, b) => new Date(b.fileDate) - new Date(a.fileDate))[0];
   }
+  const manifest = file && await getClientManifest(file);
+  if (!manifest) throw unreadablePack();
 
-  const sorted = mods.sort((a, b) => a.name.localeCompare(b.name));
-  modListCache.set(cacheKey, sorted);
-  return sorted;
+  const ids = [...new Set((manifest.files || []).map(f => f.projectID).filter(Boolean))];
+  const batches = [];
+  for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50));
+  const pages = await Promise.all(batches.map(modIds => client.post('/v1/mods', { modIds }, { timeout: 30000 })));
+
+  const mods = pages.flatMap(r => r.data.data || []).map(m => ({
+    id: String(m.id),
+    name: m.name,
+    summary: m.summary || '',
+    thumbnailUrl: m.logo?.thumbnailUrl || m.logo?.url || null,
+    downloadCount: m.downloadCount || 0,
+    websiteUrl: m.links?.websiteUrl || null,
+    kind: CONTENT_KINDS[m.classId] || 'mod',
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  return { version: file.displayName || file.fileName, mods };
 }
 
 async function testConnection(apiKey) {

@@ -64,5 +64,5 @@ router.get('/server-types/:type/versions', authMiddleware, async (req, res, next
 module.exports = {
   mount: '/api/vanilla',
   router,
-  _internals: { cache, SOURCES, CACHE_TTL_MS, TIMEOUT_MS },
+  _internals: { cache, CACHE_TTL_MS, TIMEOUT_MS },
 };

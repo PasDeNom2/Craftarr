@@ -8,8 +8,9 @@ const curseforge = require('../curseforge');
 const cfExcludes = require('../cfExcludes');
 const { readModInfo, unmetRequirements, listJars } = require('../modJar');
 const { isMcVersion, mcVersionFromNeoForge, loaderVersionFromSetupConfig } = require('../mcVersion');
-const { emit, progress, getIo } = require('./progress');
+const { emit, progress } = require('./progress');
 const { downloadAny, safeJoin } = require('./download');
+const { extractAll } = require('../zipStream');
 const { packLoader, reportModProblems, writePackMeta, formatFailures, extractMcVer, detectLoader } = require('./utils');
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
@@ -131,9 +132,8 @@ async function installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVe
       progress(server.id, 'download', `Server pack : ${pct}%`, 25 + Math.floor(pct * 0.1)));
 
     progress(server.id, 'extract', 'Extraction du server pack', 40);
-    const zip = new AdmZip(zipPath);
-    for (const entry of zip.getEntries()) safeJoin(serverDir, entry.entryName); // zip-slip
-    zip.extractAllTo(serverDir, true);
+    // En flux : l'extraction en mémoire figeait l'interface et échouait au-delà de 2 Go
+    await extractAll(zipPath, serverDir);
     fs.unlinkSync(zipPath);
     hoistNestedServerPack(serverDir);
     if (meta.loader) writePackMeta(serverDir, meta);
@@ -172,11 +172,9 @@ async function installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVe
   reportModProblems(server, serverDir);
 }
 
-/** Attend (5 min max) que l'utilisateur confirme l'installation sans server pack. */
+/** Attend (30 min max) que l'utilisateur confirme l'installation sans server pack. */
 function waitClientPackConfirmation(server, clientFile) {
-  const io = getIo();
-  if (io) io.to(`server:${server.id}`).emit('install:no-server-pack', {
-    serverId: server.id,
+  emit(server.id, 'install:no-server-pack', {
     modpackName: clientFile?.displayName || clientFile?.fileName,
   });
   return new Promise((resolve, reject) => {
@@ -185,7 +183,7 @@ function waitClientPackConfirmation(server, clientFile) {
         pendingClientPackConfirm.delete(server.id);
         reject(new Error('Délai dépassé — installation annulée (aucune réponse)'));
       }
-    }, 5 * 60 * 1000);
+    }, 30 * 60 * 1000);
     pendingClientPackConfirm.set(server.id, {
       resolve: () => { clearTimeout(timer); resolve(); },
       reject: (err) => { clearTimeout(timer); reject(err); },
@@ -420,15 +418,11 @@ async function fetchModFilesBulk(apiKey, fileIds) {
 module.exports = {
   confirmClientPack,
   cancelClientPack,
-  resolveCurseForgeFiles,
   manifestMeta,
   modpackSlug,
   installCurseForgeModpack,
-  waitClientPackConfirmation,
   hoistNestedServerPack,
   downloadModsFromClientPack,
   clientOnlyReason,
   restoreRequiredClientMods,
-  readIgnoredProjects,
-  fetchModFilesBulk,
 };

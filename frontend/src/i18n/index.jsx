@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 // Langue de repli pour toute clé absente d'une traduction (jamais de clé brute à l'écran)
 import FALLBACK_MESSAGES from './locales/en.json';
+import { setFormatLang } from '../utils/format';
 
 // ─── Supported languages ──────────────────────────────────────────────────────
 export const LANGUAGES = [
@@ -78,16 +79,14 @@ const I18nContext = createContext(null);
 
 export function I18nProvider({ children }) {
   const [lang, setLang] = useState(detectLang);
-  const [messages, setMessages] = useState(() => {
-    // Synchronously load from cache if available (populated by eager import below)
-    return localeCache[detectLang()] || {};
-  });
-  const [loading, setLoading] = useState(!localeCache[detectLang()]);
+  const [messages, setMessages] = useState({});
+  const [loading, setLoading] = useState(() => detectLang() !== 'en'); // l'anglais est déjà embarqué (langue de repli)
 
   // Eager-load the initial locale
   useEffect(() => {
     const initial = detectLang();
     loadLocale(initial).then(m => {
+      setFormatLang(initial);
       setMessages(m);
       setLoading(false);
     });
@@ -101,6 +100,7 @@ export function I18nProvider({ children }) {
   const changeLang = useCallback(async (code) => {
     const m = await loadLocale(code);
     localStorage.setItem('mcm_lang', code);
+    setFormatLang(code);
     setMessages(m);
     setLang(code);
   }, []);
@@ -108,16 +108,16 @@ export function I18nProvider({ children }) {
   const t = useCallback((key, vars) => {
     let str = deepGet(messages, key, undefined) ?? deepGet(FALLBACK, key, key);
     if (vars && typeof str === 'string') {
-      Object.entries(vars).forEach(([k, v]) => {
-        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), v);
-      });
+      // Une fonction, pas une chaîne : « $& » dans un nom de serveur ou de fichier serait interprété
+      str = str.replace(/\{(\w+)\}/g, (match, k) => (k in vars ? String(vars[k]) : match));
     }
     return str;
   }, [messages]);
 
   return (
-    <I18nContext.Provider value={{ t, lang, changeLang, loading }}>
-      {children}
+    <I18nContext.Provider value={{ t, lang, changeLang }}>
+      {/* Rien avant la traduction : l'interface clignotait en anglais à chaque chargement */}
+      {!loading && children}
     </I18nContext.Provider>
   );
 }

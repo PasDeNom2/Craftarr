@@ -15,6 +15,7 @@ import McText, { Highlight } from './console/McText';
 import Segmented from '../ui/Segmented';
 import CommandInput from './console/CommandInput';
 import LivePanel from './console/LivePanel';
+import { copyText } from '../../utils/clipboard';
 
 // Bruit de fond de l'interrogation RCON de Craftarr (toutes les 15 s)
 const NOISE = /Thread RCON (Client|Listener)/;
@@ -171,7 +172,11 @@ export default function Console({ server }) {
   useServerSocket(server.id, server.container_id, {
     log: handleLog,
     metrics: handleMetrics,
-    'install:progress': ({ serverId, step, message, percent }) => { if (serverId === server.id) setInstallProgress({ step, message, percent }); },
+    'install:progress': ({ serverId, step, message, percent }) => {
+      if (serverId !== server.id) return;
+      setInstallProgress({ step, message, percent });
+      setNoServerPack(null); // l'installation a repris (confirmée ici ou depuis un autre onglet)
+    },
     'install:no-server-pack': ({ serverId, modpackName }) => { if (serverId === server.id) setNoServerPack({ modpackName }); },
   });
 
@@ -245,7 +250,7 @@ export default function Console({ server }) {
   // ── Outils
   async function copyVisible() {
     const text = visible.map(e => [e.raw, ...(e.trace || [])].join('\n')).join('\n');
-    try { await navigator.clipboard.writeText(text); toast.success(t('console.copied', { count: visible.length })); }
+    try { await copyText(text); toast.success(t('console.copied', { count: visible.length })); }
     catch { toast.error(t('common.error')); }
   }
 
@@ -276,7 +281,7 @@ export default function Console({ server }) {
     <div className="flex h-full overflow-hidden gap-3">
       <div className="glass flex-1 flex flex-col min-w-0 rounded-2xl overflow-hidden">
         {/* ── Barre d'outils ── */}
-        <div className="flex items-center gap-3 px-3 h-12 shrink-0">
+        <div className="flex items-center flex-wrap gap-x-3 gap-y-2 px-3 py-2 min-h-12 shrink-0">
           <Segmented
             size="sm"
             value={filter}
@@ -293,10 +298,10 @@ export default function Console({ server }) {
             }))}
           />
 
-          <div className="relative flex-1 max-w-xs">
+          <div className="relative flex-1 min-w-[140px] max-w-xs">
             <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-3 pointer-events-none" />
             <input
-              className="w-full h-7 pl-7 pr-14 rounded-md bg-surface-2 border border-transparent text-xs text-fg placeholder:text-fg-3 outline-none focus:border-tint/20 focus:border-line-strong transition-colors"
+              className="w-full h-7 pl-7 pr-14 rounded-md bg-surface-2 border border-transparent text-xs text-fg placeholder:text-fg-3 outline-none focus:border-line-strong transition-colors"
               placeholder={t('console.search')}
               value={search}
               onChange={e => setSearch(e.target.value)}

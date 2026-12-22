@@ -20,7 +20,7 @@ export const page = {
 
 function statusBadgeClass(status) {
   if (status >= 500) return 'badge bg-danger/15 text-danger';
-  if (status >= 400) return 'badge bg-amber-500/15 text-amber-400';
+  if (status >= 400) return 'badge bg-warn/15 text-warn';
   return 'badge bg-success/15 text-success';
 }
 

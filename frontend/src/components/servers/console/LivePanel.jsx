@@ -4,6 +4,7 @@ import { Save, Sun, CloudSun, Users, Megaphone, Send } from 'lucide-react';
 import { useMetricsStore } from '../../../store';
 import { useI18n } from '../../../i18n';
 import PregenStatus from '../PregenStatus';
+import { formatRam, unitGB } from '../../../utils/format';
 
 function PlayerHead({ name, size = 22 }) {
   const [failed, setFailed] = useState(false);
@@ -60,7 +61,6 @@ export default function LivePanel({ server, onlinePlayers, onRun, onPickPlayer }
   // memUsed = tout le processus Java (jeu + JVM + natif), qui dépasse normalement la RAM allouée au jeu
   // (~+25 %) : on le compare donc à la mémoire de la machine, pas à ram_mb (barre rouge à tort sinon).
   const usedGb = metrics?.memUsed ? metrics.memUsed / 1024 : null;
-  const allocGb = server.ram_mb / 1024;
   const limitGb = metrics?.memLimit ? metrics.memLimit / 1024 : null;
   const memPct = usedGb && limitGb ? Math.min(100, (usedGb / limitGb) * 100) : 0;
   const cpu = metrics?.cpu;
@@ -79,7 +79,7 @@ export default function LivePanel({ server, onlinePlayers, onRun, onPickPlayer }
           <Stat label="TPS" value={tps != null ? tps.toFixed(1) : '—'} tone={tpsTone} />
           <Stat label={t('console.players')} value={metrics?.players?.online ?? onlinePlayers.length} unit={`/ ${server.max_players}`} />
           <Stat label="CPU" value={cpu != null ? cpu.toFixed(0) : '—'} unit="%" />
-          <Stat label="RAM" value={usedGb != null ? usedGb.toFixed(1) : '—'} unit={limitGb ? `/ ${limitGb.toFixed(0)} Go` : 'Go'} />
+          <Stat label="RAM" value={usedGb != null ? usedGb.toFixed(1) : '—'} unit={limitGb ? `/ ${limitGb.toFixed(0)} ${unitGB()}` : unitGB()} />
         </div>
         <div className="mt-2 h-1 rounded-full bg-surface-2 overflow-hidden" title={t('console.ramHint')}>
           <div
@@ -87,7 +87,7 @@ export default function LivePanel({ server, onlinePlayers, onRun, onPickPlayer }
             style={{ width: `${memPct}%`, background: memPct > 90 ? 'var(--danger)' : memPct > 75 ? 'var(--warn)' : 'var(--fg)' }}
           />
         </div>
-        <p className="mt-1.5 text-[10.5px] text-fg-3">{t('console.ramAlloc', { alloc: allocGb })}</p>
+        <p className="mt-1.5 text-[10.5px] text-fg-3">{t('console.ramAlloc', { alloc: formatRam(server.ram_mb) })}</p>
       </Section>
 
       {server.pregen_enabled && server.pregen_status !== 'done' && (

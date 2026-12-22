@@ -32,66 +32,74 @@ function parsePacket(buf) {
 // server.rcon_port est le port hôte mappé — invalide sur le réseau Docker interne.
 const RCON_INTERNAL_PORT = 25575;
 
+// Minecraft découpe les réponses en paquets de 4096 caractères
+const MAX_BODY = 4096;
+const FRAGMENT_WAIT_MS = 150;
+
+const rconError = reason => Object.assign(
+  new Error(`Console du serveur injoignable (${reason}) : le serveur est arrêté ou n'a pas fini de démarrer`),
+  { status: 503, expose: true },
+);
+
+/**
+ * Les commandes partent une par une : Minecraft ne lit qu'un paquet par réception, des commandes
+ * envoyées ensemble pouvaient être perdues. Une réponse longue arrive en plusieurs paquets.
+ */
 async function sendCommands(server, commands, timeoutMs = 8000) {
   const host = server.container_name || 'localhost';
-  const port = RCON_INTERNAL_PORT;
-  const password = server.rcon_password;
 
   return new Promise((resolve, reject) => {
     const client = new net.Socket();
     let buffer = Buffer.alloc(0);
     let authenticated = false;
-    let cmdIndex = 0;
+    let settled = false;
+    let fragmentTimer = null;
     const responses = [];
-    const pending = new Map(); // packetId -> resolve fn
 
-    const timer = setTimeout(() => {
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(fragmentTimer);
       client.destroy();
-      reject(new Error('RCON timeout'));
-    }, timeoutMs);
+      if (err) reject(err); else resolve(responses);
+    };
+    const timer = setTimeout(() => finish(rconError('délai dépassé')), timeoutMs);
 
-    client.connect(port, host, () => {
-      client.write(buildPacket(1, RCON_PACKET_TYPE.AUTH, password));
+    const sendNext = () => {
+      if (responses.length >= commands.length) return finish();
+      responses.push('');
+      client.write(buildPacket(9 + responses.length, RCON_PACKET_TYPE.COMMAND, commands[responses.length - 1]));
+    };
+
+    client.setNoDelay(true);
+    client.connect(RCON_INTERNAL_PORT, host, () => {
+      client.write(buildPacket(1, RCON_PACKET_TYPE.AUTH, server.rcon_password));
     });
 
     client.on('data', data => {
       buffer = Buffer.concat([buffer, data]);
-      while (buffer.length >= 14) {
-        const packet = parsePacket(buffer);
-        if (!packet) break;
+      let packet;
+      while (!settled && (packet = parsePacket(buffer))) {
         buffer = buffer.slice(packet.totalLength);
 
         if (!authenticated) {
-          if (packet.id === -1) {
-            clearTimeout(timer);
-            client.destroy();
-            reject(new Error('RCON authentication failed'));
-            return;
-          }
+          if (packet.id === -1) return finish(rconError('mot de passe refusé'));
+          if (packet.type !== RCON_PACKET_TYPE.COMMAND) continue; // réponse vide envoyée avant celle d'authentification
           authenticated = true;
-          // Send all commands at once, each with a unique id starting at 10
-          for (let i = 0; i < commands.length; i++) {
-            client.write(buildPacket(10 + i, RCON_PACKET_TYPE.COMMAND, commands[i]));
-          }
-        } else {
-          const idx = packet.id - 10;
-          if (idx >= 0 && idx < commands.length) {
-            responses[idx] = packet.body;
-            cmdIndex++;
-            if (cmdIndex >= commands.length) {
-              clearTimeout(timer);
-              client.destroy();
-              resolve(responses);
-            }
-          }
+          sendNext();
+        } else if (packet.id === 9 + responses.length) {
+          responses[responses.length - 1] += packet.body;
+          clearTimeout(fragmentTimer);
+          // Paquet plein : une suite est possible
+          if (packet.body.length >= MAX_BODY) fragmentTimer = setTimeout(sendNext, FRAGMENT_WAIT_MS);
+          else sendNext();
         }
       }
     });
 
-    client.on('error', err => {
-      clearTimeout(timer);
-      reject(err);
-    });
+    client.on('error', err => finish(rconError(err.code || err.message)));
+    client.on('close', () => finish(rconError('connexion fermée')));
   });
 }
 
@@ -100,7 +108,8 @@ async function sendCommand(server, command, timeoutMs = 8000) {
   return results[0] || '';
 }
 
-async function getPlayerList(server) {
+/** Joueurs en ligne. strict : lève une erreur si RCON ne répond pas (au lieu de « personne »). */
+async function getPlayerList(server, { strict = false } = {}) {
   try {
     const resp = await sendCommand(server, 'list');
     // Format moderne : "There are 2 of a max of 20 players online: Steve, Alex"
@@ -165,4 +174,4 @@ async function getServerStats(server) {
   }
 }
 
-module.exports = { sendCommand, sendCommands, getPlayerList, getServerStats, parseTps, tpsCommandFor };
+module.exports = { sendCommand, getPlayerList, getServerStats, parseTps, tpsCommandFor };

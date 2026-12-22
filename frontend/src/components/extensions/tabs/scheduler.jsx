@@ -801,7 +801,7 @@ export default function SchedulerTab({ server }) {
             {t('scheduler.subtitle', { count: schedules.length })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {presets.length > 0 && (
             <button
               type="button"

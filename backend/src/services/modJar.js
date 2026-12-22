@@ -354,4 +354,4 @@ function describeProblems({ missing, duplicates, conflicts }) {
   return lines;
 }
 
-module.exports = { readModInfo, analyze, unmetRequirements, describeProblems, listJars, BUILTIN_IDS, _internals: { parseModsToml, parseLenientJson } };
+module.exports = { readModInfo, analyze, unmetRequirements, describeProblems, listJars, _internals: { parseModsToml, parseLenientJson } };

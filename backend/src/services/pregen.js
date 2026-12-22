@@ -314,6 +314,6 @@ async function cancelTask(server) {
 }
 
 module.exports = {
-  setIo, start, stop, ensureChunky, cancelTask, tick, isAvailable, WORLDS, worldsOf, normalizeWorlds,
+  setIo, start, stop, ensureChunky, cancelTask, tick, isAvailable, worldsOf, normalizeWorlds,
   _internals: { parseProgress, targetFor, chunkyJarIn, disablePauseWhenEmpty, tickServer, strip },
 };

@@ -235,4 +235,4 @@ function readPlayerWorldData(serverId, username, knownUuid) {
   return out;
 }
 
-module.exports = { readPlayerWorldData, uuidFor, worldDir, _internals: { readStats, readAdvancements, readPlayerFile, readItem, componentText } };
+module.exports = { readPlayerWorldData, uuidFor, _internals: { readStats, componentText } };

@@ -60,7 +60,9 @@ app.use(express.json({ limit: '10mb' }));
 // Express 5 : req.body vaut undefined sans corps JSON (Express 4 donnait {}) — les routes
 // déstructurent req.body, on garde l'ancien comportement.
 app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
-app.use(morgan('tiny'));
+// Seules les erreurs et les modifications : l'interface interroge l'API en continu, les logs utiles
+// (jeton de configuration, erreurs) étaient noyés
+app.use(morgan('tiny', { skip: (req, res) => res.statusCode < 400 && ['GET', 'HEAD'].includes(req.method) }));
 
 // Le backend n'est joignable que via nginx (1 proxy) : req.ip = vraie IP du client (X-Forwarded-For)
 app.set('trust proxy', 1);
@@ -109,6 +111,7 @@ for (const f of require('fs').readdirSync(path.join(__dirname, 'routes', 'featur
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.get('/api/openapi.json', (req, res) => res.json(require('./openapi').buildOpenApiSpec()));
 
+app.use('/api', (req, res) => res.status(404).json({ error: 'Route inconnue' }));
 app.use(errorHandler);
 
 // ─── Socket.io ──────────────────────────────────────────────
@@ -155,6 +158,13 @@ const rcon = require('./services/rcon');
 
 async function reconcileServerStates() {
   const db = getDb();
+  // Au démarrage de la machine, Docker peut répondre après nous
+  for (let i = 0; i < 30; i++) {
+    try { await dockerService.docker.ping(); break; } catch {
+      if (i === 0) console.warn('[Craftarr] Docker ne répond pas encore, nouvel essai…');
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  }
   const activeServers = db.prepare("SELECT * FROM servers WHERE status IN ('starting', 'running') AND container_id IS NOT NULL").all();
 
   // Remettre tous les joueurs offline par défaut — la synchro RCON ci-dessous corrigera ensuite
@@ -162,6 +172,7 @@ async function reconcileServerStates() {
 
   for (const server of activeServers) {
     const state = await dockerService.getContainerStatus(server.container_id);
+    if (state === 'unknown') continue; // Docker injoignable : statut inchangé
     if (state !== 'running') require('./websocket/logs').closeAllSessions(server.id, 'server_stop');
     if (state === 'removed') {
       db.prepare("UPDATE servers SET status = 'error' WHERE id = ?").run(server.id);
@@ -170,7 +181,7 @@ async function reconcileServerStates() {
       // Relance le stream de logs pour capturer les événements joueurs dès le démarrage
       startLogStream(io, server.id);
       // Synchro des joueurs en ligne via RCON
-      rcon.getPlayerList(server).then(({ names }) => {
+      rcon.getPlayerList(server, { strict: true }).then(({ names }) => {
         require('./websocket/logs').closeAllSessions(server.id, 'unknown', new Set(names));
         for (const username of names) {
           db.prepare('UPDATE players SET is_online = 1 WHERE server_id = ? AND username = ?').run(server.id, username);
@@ -184,7 +195,8 @@ if (require.main === module) {
   server.listen(PORT, async () => {
     console.log(`[Craftarr] Backend démarré sur le port ${PORT}`);
     initSetupToken();
-    await reconcileServerStates();
+    // En arrière-plan : l'attente de Docker ne doit pas retarder les autres services
+    reconcileServerStates().catch(err => console.error('[Craftarr] Synchronisation avec Docker impossible :', err.message));
     // Serveurs dont la mise à jour a été annulée au démarrage : on relance l'ancienne installation
     for (const id of interruptedUpdates) {
       updater.recreateAndStart(id)
@@ -207,15 +219,21 @@ if (require.main === module) {
   });
 
   // ─── Arrêt propre ───────────────────────────────────────────
-  process.on('SIGTERM', () => {
-    console.log('[Craftarr] SIGTERM reçu, arrêt propre...');
+  const shutdown = (signal) => {
+    console.log(`[Craftarr] ${signal} reçu, arrêt propre...`);
     metrics.stopPolling();
     pregen.stop();
-    server.close(() => {
+    const exit = () => {
+      try { getDb().close(); } catch {}
       console.log('[Craftarr] Serveur arrêté.');
       process.exit(0);
-    });
-  });
+    };
+    // io.close() ferme aussi les WebSockets : ouverts, ils bloquaient l'arrêt jusqu'au SIGKILL de Docker
+    io.close(exit);
+    setTimeout(exit, 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 app.app = app;

@@ -17,6 +17,7 @@ import {
   RotateCcw, Upload, Package, Globe,
   AlertTriangle, Save, Pencil, Download, ChevronRight,
 } from 'lucide-react';
+import { formatRam } from '../../../utils/format';
 
 const CONTAINER_ENV_FIELDS = new Set(['port', 'ram_mb', 'max_players', 'whitelist_enabled', 'motd', 'seed', 'difficulty', 'view_distance', 'spawn_protection']);
 
@@ -168,7 +169,7 @@ export default function EditTab({ server, onInstallMods, onWorldImport }) {
   }
 
   const isSaving = saveMut.isPending || recreating;
-  const ramLabel = form.ram_mb >= 1024 ? `${+(form.ram_mb / 1024).toFixed(1)} Go` : `${form.ram_mb} Mo`;
+  const ramLabel = formatRam(form.ram_mb);
 
   return (
     <div className="max-w-2xl space-y-7 pt-1 pb-24">
@@ -284,7 +285,7 @@ export default function EditTab({ server, onInstallMods, onWorldImport }) {
               <span className="text-[14px] font-mono font-semibold text-fg w-16 text-right tabular-nums">{ramLabel}</span>
             </div>
             <div className="flex justify-between text-[10.5px] text-fg-3 mt-1 pr-[76px]">
-              <span>1 Go</span><span>8 Go</span><span>16 Go</span><span>32 Go</span>
+              {[1, 8, 16, 32].map(gb => <span key={gb}>{formatRam(gb * 1024)}</span>)}
             </div>
           </div>
         </Row>

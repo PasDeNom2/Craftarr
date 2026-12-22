@@ -19,10 +19,35 @@ function dockerOptions() {
 
 const docker = new Docker(dockerOptions());
 const DATA_PATH = process.env.DATA_PATH || '/data';
-// HOST_DATA_PATH = chemin hôte correspondant à DATA_PATH, utilisé pour les bind mounts des containers MC
-// (Docker daemon interprète les chemins de bind mounts depuis le point de vue de l'hôte)
-const HOST_DATA_PATH = process.env.HOST_DATA_PATH || DATA_PATH;
-const MC_NETWORK = 'craftarr';
+// Réseau partagé avec les containers Minecraft (un par installation : dev et prod peuvent cohabiter)
+const MC_NETWORK = process.env.CRAFTARR_NETWORK || 'craftarr';
+// Journaux des containers Minecraft plafonnés : sans limite, un serveur bavard remplissait le disque
+const LOG_CONFIG = { Type: 'json-file', Config: { 'max-size': '20m', 'max-file': '3' } };
+
+/**
+ * Chemin de DATA_PATH vu par l'hôte : le daemon Docker interprète les bind mounts des containers
+ * Minecraft depuis l'hôte. Il est lu dans les montages de notre propre container, donc toujours
+ * juste (Linux, Docker Desktop, dossier déplacé). HOST_DATA_PATH ne sert que de repli
+ * (backend lancé hors Docker, ou inspection impossible).
+ */
+let hostDataPath = null;
+async function getHostDataPath() {
+  if (hostDataPath) return hostDataPath;
+  try {
+    const info = await docker.getContainer(require('os').hostname()).inspect();
+    const mount = (info.Mounts || []).find(m => m.Destination === DATA_PATH);
+    if (mount?.Source) {
+      hostDataPath = mount.Source;
+      return hostDataPath;
+    }
+  } catch { /* backend hors Docker */ }
+  return process.env.HOST_DATA_PATH || DATA_PATH;
+}
+
+/** Dossier d'un serveur vu par l'hôte (les « / » conviennent aussi aux chemins Windows). */
+async function hostServerDirOf(serverId) {
+  return `${(await getHostDataPath()).replace(/[\\/]+$/, '')}/servers/${serverId}/server`;
+}
 // Délai max (s) laissé à Minecraft pour sauvegarder avant que Docker ne tue le process.
 // Un gros modpack peut mettre bien plus de 30 s : un SIGKILL en pleine sauvegarde corrompt des chunks.
 // Docker rend la main dès que le serveur s'est arrêté : ce n'est qu'un plafond.
@@ -251,6 +276,8 @@ function buildEnvVars(server, { javaVersion = null } = {}) {
 
   const env = [
     'EULA=TRUE',
+    // Même fuseau que Craftarr : sans ça, l'heure des logs du jeu est en UTC
+    ...(process.env.TZ ? [`TZ=${process.env.TZ}`] : []),
     `TYPE=${loaderType === 'vanilla' ? 'VANILLA' : loaderType.toUpperCase()}`,
     `MAX_MEMORY=${server.ram_mb}M`,
     `INIT_MEMORY=${Math.min(1024, Math.floor(server.ram_mb / 2))}M`,
@@ -412,9 +439,7 @@ async function createServerContainer(server, onProgress) {
   await ensureNetwork();
 
   const serverDir = path.join(DATA_PATH, 'servers', server.id, 'server');
-  // Pour le bind mount, on utilise HOST_DATA_PATH (chemin hôte) car Docker daemon
-  // interprète les chemins depuis l'hôte, pas depuis l'intérieur du backend container
-  const hostServerDir = path.join(HOST_DATA_PATH, 'servers', server.id, 'server');
+  const hostServerDir = await hostServerDirOf(server.id);
   const containerName = `mc-${server.id.slice(0, 8)}`;
 
   // Un ancien container du même nom (réinstallation, DB désynchronisée) ferait échouer la création
@@ -475,6 +500,7 @@ async function createServerContainer(server, onProgress) {
       Binds: [`${hostServerDir}:/data`],
       PortBindings: portBindings,
       RestartPolicy: { Name: 'unless-stopped' },
+      LogConfig: LOG_CONFIG,
       Memory: server.ram_mb * 1024 * 1024 * 2,
       ...extensions.hostConfig(server),
     },
@@ -643,14 +669,34 @@ async function getContainerStats(containerId) {
   });
 }
 
+/**
+ * État Docker du container ; « removed » uniquement si Docker confirme qu'il n'existe plus (404),
+ * « unknown » si Docker ne répond pas : avant, une simple coupure (démarrage de la machine,
+ * redémarrage de Docker) faisait passer tous les serveurs en « container disparu ».
+ */
 async function getContainerStatus(containerId) {
   try {
-    const container = docker.getContainer(containerId);
-    const info = await container.inspect();
+    const info = await docker.getContainer(containerId).inspect();
     return info.State.Status;
-  } catch {
-    return 'removed';
+  } catch (err) {
+    return err?.statusCode === 404 ? 'removed' : 'unknown';
   }
+}
+
+/** Ligne « […]: Done (12.3s)! » de Minecraft (jamais un message de chat « <Steve> … » qui la contient). */
+function isDoneLine(line) {
+  return /^[^<]*?[:)]\s+Done \([\d.,]+\s*m?s\)/.test(line);
+}
+
+/**
+ * Le démarrage est-il terminé (ligne « Done » depuis le dernier lancement du container) ?
+ * Rattrape la ligne quand le flux de logs était coupé à ce moment-là (redémarrage du backend…).
+ */
+async function hasFinishedStarting(containerId) {
+  const info = await docker.getContainer(containerId).inspect();
+  if (!info.State?.Running) return false;
+  const since = Math.floor(Date.parse(info.State.StartedAt) / 1000) || 0;
+  return (await getRecentLogs(containerId, 5000, since)).some(isDoneLine);
 }
 
 // Retourne une fonction stop() qui détruit le stream Docker.
@@ -661,7 +707,6 @@ function streamContainerLogs(containerId, onData, onError, onEnd, { since = null
   const opts = { follow: true, stdout: true, stderr: true };
   if (since != null) {
     opts.since = since;
-    opts.tail = 0;
   } else {
     opts.tail = 200;
   }
@@ -704,10 +749,10 @@ function streamContainerLogs(containerId, onData, onError, onEnd, { since = null
 
 // Récupère les N dernières lignes de logs sans suivre (pour historique UI).
 // Avec follow:false, dockerode retourne un Buffer (format multiplexé Docker), pas un stream.
-function getRecentLogs(containerId, lines = 200) {
+function getRecentLogs(containerId, lines = 200, since = 0) {
   return new Promise((resolve) => {
     const container = docker.getContainer(containerId);
-    container.logs({ follow: false, stdout: true, stderr: true, tail: lines }, (err, data) => {
+    container.logs({ follow: false, stdout: true, stderr: true, tail: lines, since }, (err, data) => {
       if (err || !data) return resolve([]);
       try {
         // Parse du format multiplexé Docker : header 8 octets + payload
@@ -775,7 +820,6 @@ async function removeContainerAndImage(containerId) {
 module.exports = {
   docker,
   detectThinPackStartScript,
-  ensureRconInDefaultServerProperties,
   createServerContainer,
   startContainer,
   stopContainer,
@@ -784,10 +828,12 @@ module.exports = {
   removeContainerAndImage,
   getContainerStats,
   getContainerStatus,
+  hasFinishedStarting,
+  isDoneLine,
+  hostServerDirOf,
   streamContainerLogs,
   getRecentLogs,
-  pullImage,
   hostRamWarning,
   // Exposé pour les tests uniquement
-  _internals: { buildEnvVars, resolveMinecraftImage, ensureVoiceChatPort, detectPackNeoForgeVersion, dockerOptions },
+  _internals: { buildEnvVars, resolveMinecraftImage, ensureVoiceChatPort, dockerOptions },
 };

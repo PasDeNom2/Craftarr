@@ -221,7 +221,7 @@ router.post('/:id/files/rename', authMiddleware, wrap((req, res) => {
 }));
 
 // POST /api/servers/:id/files/delete { paths: [] } — supprimer (récursif)
-router.post('/:id/files/delete', authMiddleware, wrap((req, res) => {
+router.post('/:id/files/delete', authMiddleware, wrap(async (req, res) => {
   const { root } = serverDirOf(req);
   const paths = Array.isArray(req.body?.paths) ? req.body.paths : [];
   if (!paths.length) throw httpError(400, 'paths requis');
@@ -230,7 +230,7 @@ router.post('/:id/files/delete', authMiddleware, wrap((req, res) => {
   let deleted = 0;
   for (const t of targets) {
     if (!fs.existsSync(t)) continue;
-    fs.rmSync(t, { recursive: true, force: true });
+    await fs.promises.rm(t, { recursive: true, force: true });
     deleted++;
   }
   res.json({ ok: true, deleted });

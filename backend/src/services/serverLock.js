@@ -6,7 +6,7 @@
  * installations en parallèle dans le même dossier.
  *
  * Mémoire du processus uniquement : au redémarrage du backend, les états « installing » /
- * « updating » orphelins sont traités par recoverInterruptedOperations() (voir updater).
+ * « updating » orphelins sont traités au démarrage (voir index.js).
  */
 const { getDb } = require('../config/database');
 

@@ -192,14 +192,14 @@ async function restoreBackup(server, backup) {
  * Toujours filtré par type : la rétention des backups automatiques ne doit jamais
  * emporter un backup manuel.
  */
-async function cleanOldBackups(serverId, keepCount, trigger) {
+async function cleanOldBackups(serverId, keep = scheduledKeep(), trigger = 'scheduled') {
   const db = getDb();
   const backups = db.prepare(
     'SELECT * FROM backups WHERE server_id = ? AND trigger = ? ORDER BY created_at DESC'
   ).all(serverId, trigger);
 
-  if (backups.length <= keepCount) return;
-  const toDelete = backups.slice(keepCount);
+  if (backups.length <= keep) return;
+  const toDelete = backups.slice(keep);
 
   for (const b of toDelete) {
     try { fs.unlinkSync(b.path); } catch {}
@@ -220,14 +220,28 @@ function freeSpaceBytes(dir) {
   } catch { return null; }
 }
 
-async function runScheduledBackups() {
+/** Nombre de backups automatiques conservés par serveur (BACKUP_KEEP). */
+function scheduledKeep() {
+  return Math.max(1, parseInt(process.env.BACKUP_KEEP || '8', 10) || 8);
+}
+
+const failedAt = new Map(); // serverId → dernier échec (nouvel essai après une heure seulement)
+
+/** Date (ms) du dernier backup automatique, à défaut de la création du serveur. */
+function lastScheduledAt(db, server) {
+  if (Date.now() - (failedAt.get(server.id) || 0) < 3600_000) return Date.now();
+  const last = db.prepare("SELECT MAX(created_at) AS at FROM backups WHERE server_id = ? AND trigger = 'scheduled'").get(server.id)?.at;
+  return Date.parse(`${(last || server.created_at).replace(' ', 'T')}Z`) || 0;
+}
+
+async function runScheduledBackups(minIntervalMs = 0) {
   const db = getDb();
-  const keep = Math.max(1, parseInt(process.env.BACKUP_KEEP || '8', 10));
   // Seuls les serveurs en marche changent : inutile de re-sauvegarder un serveur arrêté
   const servers = db.prepare("SELECT * FROM servers WHERE status = 'running' AND container_id IS NOT NULL").all();
 
   for (const server of servers) {
     if (running.has(server.id)) continue;
+    if (minIntervalMs && Date.now() - lastScheduledAt(db, server) < minIntervalMs) continue;
     // Pas pendant une restauration / mise à jour / téléchargement de mods
     if (require('./serverLock').busyReason(server)) continue;
     running.add(server.id);
@@ -238,11 +252,13 @@ async function runScheduledBackups() {
       const free = freeSpaceBytes(backupsDirFor(server.id));
       if (last && free !== null && free < last.size_bytes * 2) {
         console.warn(`[Backup] Backup planifié ignoré pour ${server.name} : espace disque insuffisant (${Math.round(free / 1e9)} Go libres)`);
+        failedAt.set(server.id, Date.now());
         continue;
       }
       await createBackup(server, 'scheduled');
-      await cleanOldBackups(server.id, keep, 'scheduled');
+      await cleanOldBackups(server.id);
     } catch (err) {
+      failedAt.set(server.id, Date.now());
       console.error(`[Backup] Échec du backup planifié de ${server.name} :`, err.message);
       require('./notify').notify({ serverName: server.name, level: 'error', title: 'Backup en échec', message: err.message });
     } finally {
@@ -257,7 +273,11 @@ function scheduleBackups() {
     console.log('[Backup] Backups planifiés désactivés (BACKUP_INTERVAL_HOURS=0)');
     return;
   }
-  setInterval(runScheduledBackups, hours * 3600_000);
+  // Échéance calculée depuis le dernier backup en base : un setInterval repartait de zéro à chaque
+  // redémarrage du backend (jamais de backup s'il redémarrait souvent) et débordait au-delà de 24 jours
+  const check = () => runScheduledBackups(hours * 3600_000).catch(err => console.error('[Backup]', err.message));
+  setInterval(check, 5 * 60_000).unref();
+  setTimeout(check, 60_000).unref();
   console.log(`[Backup] Backups planifiés toutes les ${hours} h (rétention : ${process.env.BACKUP_KEEP || 8})`);
 }
 

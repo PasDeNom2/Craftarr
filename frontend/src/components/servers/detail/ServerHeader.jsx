@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   Play, Square, RotateCcw, Trash2, ArrowUp, Package,
@@ -8,6 +8,7 @@ import { useI18n } from '../../../i18n';
 import StatusBadge from '../../ui/StatusBadge';
 import ServerAvatar from '../../ui/ServerAvatar';
 import { loaderLabel, isPluginLoader } from '../../../utils/loaders';
+import { formatRam } from '../../../utils/format';
 
 export default function ServerHeader({
   server,
@@ -34,6 +35,25 @@ export default function ServerHeader({
   const { t } = useI18n();
   const [editingName, setEditingName] = useState(false);
   const [headerName, setHeaderName] = useState('');
+  const tabsRef = useRef(null);
+
+  // Onglet actif toujours visible, et fondu du côté où il reste des onglets à faire défiler
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return undefined;
+    el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const update = () => {
+      el.dataset.more = [
+        Math.abs(el.scrollLeft) > 4 && 'start',
+        el.scrollWidth - el.clientWidth - Math.abs(el.scrollLeft) > 4 && 'end',
+      ].filter(Boolean).join(' ');
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => { el.removeEventListener('scroll', update); ro.disconnect(); };
+  }, [activeTab, tabs.length]);
 
   const isBusy = startMut.isPending || stopMut.isPending || restartMut.isPending;
   const canStart = ['stopped', 'error'].includes(server.status);
@@ -44,7 +64,7 @@ export default function ServerHeader({
     { icon: Package, value: server.modpack_name },
     server.mc_version && { icon: Gamepad2, value: `MC ${server.mc_version}` },
     server.loader_type && server.loader_type !== 'vanilla' && { icon: Layers3, value: loaderLabel(server.loader_type) },
-    { icon: MemoryStick, value: server.ram_mb >= 1024 ? `${server.ram_mb / 1024} Go` : `${server.ram_mb} Mo` },
+    { icon: MemoryStick, value: formatRam(server.ram_mb) },
   ].filter(Boolean);
 
   async function commitName() {
@@ -133,8 +153,8 @@ export default function ServerHeader({
                   <span className="truncate">{address}</span>
                   <Copy size={11} strokeWidth={2} className="text-fg-3 shrink-0" />
                 </button>
-                {meta.map(({ icon: Icon, value, capitalize }) => (
-                  <span key={value} className={clsx('inline-flex items-center gap-1.5 min-w-0', capitalize && 'capitalize')}>
+                {meta.map(({ icon: Icon, value }) => (
+                  <span key={value} className="inline-flex items-center gap-1.5 min-w-0">
                     <Icon size={12} strokeWidth={1.75} className="text-fg-3 shrink-0" />
                     <span className="truncate max-w-[12rem] sm:max-w-[16rem]">{value}</span>
                   </span>
@@ -188,8 +208,8 @@ export default function ServerHeader({
         </div>
 
         {/* Onglets */}
-        <nav className="tabs mt-4 -mb-px !border-b-0 max-w-full" role="tablist">
-          {tabs.filter(tb => !tb.modded || server.loader_type !== 'vanilla').map(({ id: tabId, Icon, labelKey }) => (
+        <nav ref={tabsRef} className="tabs tabs-scroll mt-4 -mb-px !border-b-0 max-w-full" role="tablist">
+          {tabs.map(({ id: tabId, Icon, labelKey }) => (
             <button
               key={tabId}
               role="tab"
@@ -197,7 +217,7 @@ export default function ServerHeader({
               onClick={() => onTabChange(tabId)}
               className="tab"
             >
-              <Icon size={14} strokeWidth={1.75} />
+              <Icon size={14} strokeWidth={1.75} className="hidden 2xl:block" />
               {t(tabId === 'mods' && isPluginLoader(server.loader_type) ? 'serverTypes.plugins.tab' : labelKey)}
             </button>
           ))}

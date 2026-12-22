@@ -13,7 +13,7 @@ const router = express.Router();
 const MAX_JAR = 512 * 1024 * 1024;
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(err => {
-  if (err.status) return res.status(err.status).json({ error: err.message });
+  if (err.status && !err.isAxiosError) return res.status(err.status).json({ error: err.message });
   next(err);
 });
 
@@ -29,7 +29,7 @@ const restartHint = server => ['running', 'starting'].includes(server.status);
 // GET /api/servers/:id/mods
 router.get('/:id/mods', authMiddleware, wrap(async (req, res) => {
   const server = serverOf(req);
-  res.json(modManager.listMods(server));
+  res.json(await modManager.listMods(server));
 }));
 
 // PATCH /api/servers/:id/mods — { file, enabled }

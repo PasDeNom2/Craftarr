@@ -199,12 +199,8 @@ module.exports = {
   init,
   _internals: {
     slugify,
-    effectiveHostname,
     isValidDomain,
-    getRouterConfig,
-    isAutopauseLine,
     refreshSleepCache,
     sleepCache,
-    SLEEP_CACHE_TTL_MS,
   },
 };

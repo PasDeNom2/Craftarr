@@ -594,16 +594,10 @@ async function shareDiagnosticFile(serverId, name) {
 
 module.exports = {
   getSparkStatus,
-  getSparkProfileState,
   installSpark,
   runSparkProfile,
   listDiagnosticFiles,
   readDiagnosticFile,
   shareDiagnosticFile,
-  summarizeCrashReport,
-  isAtLeastMc121,
-  extractSparkUrl,
-  MAX_READ_BYTES,
-  MAX_SHARE_BYTES,
   _internals,
 };

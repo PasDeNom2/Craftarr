@@ -9,6 +9,7 @@ import {
   updateRouterSettings,
   getRouterStatus,
 } from '../../../services/features/router';
+import { copyText } from '../../../utils/clipboard';
 
 export const section = {
   id: 'router',
@@ -66,7 +67,7 @@ export default function RouterSettingsSection() {
   async function copyCompose() {
     const cmd = settings?.composeCommand || COMPOSE_CMD;
     try {
-      await navigator.clipboard.writeText(cmd);
+      await copyText(cmd);
       toast.success(t('router.commandCopied'));
     } catch {
       toast(cmd);

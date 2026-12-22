@@ -44,7 +44,7 @@ export const getMe = () => api.get('/auth/me').then(r => r.data);
 export const getCatalog = (params) => api.get('/catalog', { params }).then(r => r.data);
 export const getModpackDetail = (source, id) => api.get(`/catalog/${source}/${id}`).then(r => r.data);
 export const getModpackVersions = (source, id) => api.get(`/catalog/${source}/${id}/versions`).then(r => r.data);
-export const getModpackMods     = (source, id) => api.get(`/catalog/${source}/${id}/mods`).then(r => r.data);
+export const getModpackMods     = (source, id, version) => api.get(`/catalog/${source}/${id}/mods`, { params: version ? { version } : undefined, timeout: 60000 }).then(r => r.data);
 
 // Servers
 export const getServers = () => api.get('/servers').then(r => r.data);
@@ -55,7 +55,8 @@ export const deleteServer = (id, { deleteBackups = false } = {}) =>
     ...LONG,
     params: deleteBackups ? { deleteBackups: 'true' } : undefined,
   }).then(r => r.data);
-export const startServer = (id) => api.post(`/servers/${id}/start`).then(r => r.data);
+// Le démarrage peut recréer le container, donc télécharger une image Java
+export const startServer = (id) => api.post(`/servers/${id}/start`, null, LONG).then(r => r.data);
 export const stopServer = (id) => api.post(`/servers/${id}/stop`, null, LONG).then(r => r.data);
 export const restartServer = (id) => api.post(`/servers/${id}/restart`, null, LONG).then(r => r.data);
 export const backupServer = (id) => api.post(`/servers/${id}/backup`, null, LONG).then(r => r.data);

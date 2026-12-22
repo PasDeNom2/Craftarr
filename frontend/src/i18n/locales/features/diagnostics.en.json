@@ -50,7 +50,6 @@
     "insightsProblems": "Detected issues ({count})",
     "insightsSolutions": "Suggested solutions",
     "insightsNoProblems": "No known issues automatically detected by mclo.gs.",
-    "insightsInfo": "Information",
     "loadError": "Unable to load diagnostics.",
     "fileLoadError": "Unable to read this file.",
     "refresh": "Refresh"

@@ -50,7 +50,6 @@
     "insightsProblems": "Problèmes détectés ({count})",
     "insightsSolutions": "Solutions suggérées",
     "insightsNoProblems": "Aucun problème connu détecté automatiquement par mclo.gs.",
-    "insightsInfo": "Informations",
     "loadError": "Impossible de charger les diagnostics.",
     "fileLoadError": "Impossible de lire ce fichier.",
     "refresh": "Actualiser"

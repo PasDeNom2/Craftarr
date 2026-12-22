@@ -1,0 +1,16 @@
+{
+  "modList": {
+    "version": "Modpack version",
+    "latest": "Latest version",
+    "sort": "Sort",
+    "sortName": "By name",
+    "sortDownloads": "By popularity",
+    "contentOf": "Contents of {version}",
+    "results": "{count} result(s)",
+    "clientOnly": "client",
+    "clientOnlyHint": "Player-side mod: not installed on the server",
+    "kinds": { "mod": "Mods", "resourcepack": "Resource packs", "shader": "Shaders", "datapack": "Data packs" },
+    "filters": { "all": "All", "disabled": "Disabled", "client": "Client", "updates": "Updates" }
+  },
+  "catalogMore": { "load": "Show more" }
+}

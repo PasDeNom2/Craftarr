@@ -188,12 +188,8 @@ function clearReplayCache(userId) {
 }
 
 module.exports = {
-  base32Encode,
-  base32Decode,
   generateSecret,
   buildOtpAuthUri,
-  getTimeStep,
-  hotp,
   generateTotp,
   verifyTotp,
   verifyUserTotp,

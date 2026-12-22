@@ -2,21 +2,25 @@ import React, { useState } from 'react';
 import Modal from '../ui/Modal';
 import SourceBadge from '../ui/SourceBadge';
 import { useQuery } from '@tanstack/react-query';
-import { getModpackDetail, getModpackMods } from '../../services/api';
+import { getModpackDetail } from '../../services/api';
 import { useI18n } from '../../i18n';
 import ReactMarkdown from 'react-markdown';
-import { Download, Gamepad2, ExternalLink, Rocket, Package, Search, X, Loader2, AlertCircle } from 'lucide-react';
+import { Download, Gamepad2, ExternalLink, Rocket } from 'lucide-react';
+import ModpackMods, { modpackModsQuery } from './ModpackMods';
+import { formatCount } from '../../utils/format';
+
+// Les sources personnalisées n'exposent pas le contenu de leurs packs
+const HAS_MOD_LIST = new Set(['modrinth', 'curseforge']);
 
 export default function ModpackDetail({ modpack, onClose, onDeploy }) {
   const { t } = useI18n();
   const [tab, setTab] = useState('overview');
   const [imgIdx, setImgIdx] = useState(0);
-  const [modSearch, setModSearch] = useState('');
 
   const TABS = [
     { key: 'overview', label: t('modpack.tabOverview') },
-    { key: 'mods',     label: t('modpack.tabMods') },
-  ];
+    HAS_MOD_LIST.has(modpack?.source) && { key: 'mods', label: t('modpack.tabMods') },
+  ].filter(Boolean);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ['modpack', modpack?.source, modpack?.id],
@@ -24,20 +28,9 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
     enabled: !!modpack,
   });
 
-  const { data: modsData, isLoading: modsLoading, isError: modsError } = useQuery({
-    queryKey: ['modpack-mods', modpack?.source, modpack?.id],
-    queryFn: () => getModpackMods(modpack.source, modpack.id),
-    enabled: !!modpack && tab === 'mods',
-    staleTime: 300000,
-  });
-
-  const allMods = modsData?.mods || [];
-  const filteredMods = modSearch.trim()
-    ? allMods.filter(m =>
-        m.name.toLowerCase().includes(modSearch.toLowerCase()) ||
-        m.summary?.toLowerCase().includes(modSearch.toLowerCase())
-      )
-    : allMods;
+  // Chargé dès l'ouverture : la liste est prête quand on clique sur l'onglet
+  const { data: modsData } = useQuery({ ...modpackModsQuery(modpack || {}), enabled: !!modpack && HAS_MOD_LIST.has(modpack.source) });
+  const modCount = modsData?.mods.filter(m => (m.kind || 'mod') === 'mod').length || 0;
 
   const screenshots = detail?.screenshots || modpack?.screenshots || [];
 
@@ -45,7 +38,7 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
 
   return (
     <Modal open={!!modpack} onClose={onClose} title={detail?.name || modpack.name} size="xl">
-      <div className="flex flex-col" style={{ height: '80vh', maxHeight: '720px' }}>
+      <div className="flex flex-col" style={{ height: 'min(80vh, 720px)' }}>
 
         {/* Header sticky */}
         <div className="px-6 pt-5 pb-0 shrink-0">
@@ -59,7 +52,7 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
               </div>
             </div>
           ) : (
-            <div className="flex gap-4 mb-4">
+            <div className="flex flex-wrap sm:flex-nowrap gap-4 mb-4">
               {(detail?.thumbnailUrl || modpack.thumbnailUrl) && (
                 <img
                   src={detail?.thumbnailUrl || modpack.thumbnailUrl}
@@ -73,9 +66,9 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
                   <h2 className="text-base font-semibold text-fg truncate">{detail?.name || modpack.name}</h2>
                   <SourceBadge source={modpack.source} sourceName={modpack._sourceName} />
                 </div>
-                <p className="text-sm text-fg-2 line-clamp-1">{detail?.summary || modpack.summary}</p>
+                <p className="text-sm text-fg-2 line-clamp-2">{detail?.summary || modpack.summary}</p>
                 {detail?.authors?.length > 0 && (
-                  <p className="text-xs text-fg-3 mt-0.5">{t('modpack.by')} {detail.authors.join(', ')}</p>
+                  <p className="text-xs text-fg-3 mt-0.5 line-clamp-2" title={detail.authors.join(', ')}>{t('modpack.by')} {detail.authors.join(', ')}</p>
                 )}
                 <div className="flex gap-4 text-xs text-fg-3 mt-1 flex-wrap">
                   {(detail?.mcVersions || modpack.mcVersions)?.length > 0 && (
@@ -87,14 +80,14 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
                   {(detail?.downloadCount || modpack.downloadCount) > 0 && (
                     <span className="flex items-center gap-1">
                       <Download size={11} strokeWidth={1.5} />
-                      {((detail?.downloadCount || modpack.downloadCount) / 1000).toFixed(0)}k {t('modpack.downloads')}
+                      {formatCount(detail?.downloadCount || modpack.downloadCount)} {t('modpack.downloads')}
                     </span>
                   )}
                 </div>
               </div>
 
               {/* Actions */}
-              <div className="flex items-start gap-2 shrink-0">
+              <div className="flex items-start gap-2 shrink-0 w-full sm:w-auto">
                 {detail?.websiteUrl && (
                   <a
                     href={detail.websiteUrl}
@@ -127,12 +120,12 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
                 style={{ color: tab === tb.key ? 'var(--accent)' : 'var(--fg-2)' }}
               >
                 {tb.label}
-                {tb.key === 'mods' && allMods.length > 0 && (
+                {tb.key === 'mods' && modCount > 0 && (
                   <span
                     className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-md"
                     style={{ background: 'rgba(var(--accent-rgb),0.1)', color: 'var(--accent)' }}
                   >
-                    {allMods.length}
+                    {modCount}
                   </span>
                 )}
                 {tab === tb.key && (
@@ -203,133 +196,9 @@ export default function ModpackDetail({ modpack, onClose, onDeploy }) {
             </div>
           )}
 
-          {/* ── MODS TAB ── */}
-          {tab === 'mods' && (
-            <div className="space-y-4">
-              {/* Search bar */}
-              <div className="relative">
-                <Search size={13} strokeWidth={1.5} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-3 pointer-events-none" />
-                <input
-                  className="input pl-9 w-full text-sm"
-                  placeholder={t('modpack.searchMod')}
-                  value={modSearch}
-                  onChange={e => setModSearch(e.target.value)}
-                />
-                {modSearch && (
-                  <button
-                    onClick={() => setModSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-2 transition-colors"
-                  >
-                    <X size={12} strokeWidth={2} />
-                  </button>
-                )}
-              </div>
-
-              {/* States */}
-              {modsLoading ? (
-                <div className="flex flex-col items-center py-12 gap-3">
-                  <Loader2 size={24} strokeWidth={1.5} className="text-fg-3 animate-spin" />
-                  <p className="text-sm text-fg-2">{t('modpack.modsLoading')}</p>
-                  <p className="text-xs text-fg-3">{t('modpack.modsLoadingHint')}</p>
-                </div>
-              ) : modsError ? (
-                <div className="flex flex-col items-center py-12 gap-3 text-center">
-                  <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: 'rgba(var(--danger-rgb),0.08)', border: '1px solid rgba(var(--danger-rgb),0.15)' }}>
-                    <AlertCircle size={18} strokeWidth={1.5} className="text-danger" />
-                  </div>
-                  <p className="text-sm text-fg font-medium">{t('modpack.modsError')}</p>
-                  <p className="text-xs text-fg-2">{t('modpack.modsErrorHint')}</p>
-                </div>
-              ) : filteredMods.length === 0 ? (
-                <div className="flex flex-col items-center py-12 gap-2 text-center">
-                  <Package size={24} strokeWidth={1.5} className="text-fg-3" />
-                  <p className="text-sm text-fg-2">
-                    {modSearch ? t('modpack.modsNoMatch').replace('{search}', modSearch) : t('modpack.modsEmpty')}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <p className="text-xs text-fg-3">
-                    {modSearch
-                      ? t('modpack.modsResults').replace('{count}', filteredMods.length).replace('{total}', allMods.length)
-                      : t('modpack.modsCount').replace('{count}', allMods.length)}
-                  </p>
-                  <div className="space-y-2">
-                    {filteredMods.map(mod => (
-                      <ModRow key={mod.id} mod={mod} />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          {tab === 'mods' && <ModpackMods modpack={modpack} />}
         </div>
       </div>
     </Modal>
-  );
-}
-
-function ModRow({ mod }) {
-  return (
-    <div
-      className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors duration-150"
-      style={{ background: 'rgba(var(--tint-rgb),0.02)', border: '1px solid rgba(var(--tint-rgb),0.05)' }}
-      onMouseEnter={e => e.currentTarget.style.background = 'rgba(var(--tint-rgb),0.04)'}
-      onMouseLeave={e => e.currentTarget.style.background = 'rgba(var(--tint-rgb),0.02)'}
-    >
-      {/* Icon */}
-      {mod.thumbnailUrl ? (
-        <img
-          src={mod.thumbnailUrl}
-          alt={mod.name}
-          className="w-9 h-9 rounded-lg object-cover shrink-0"
-          style={{ background: 'var(--surface-2)' }}
-          onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
-        />
-      ) : null}
-      <div
-        className="w-9 h-9 rounded-lg shrink-0 items-center justify-center text-xs font-bold text-fg-3"
-        style={{
-          background: 'var(--surface-2)',
-          border: '1px solid rgba(var(--tint-rgb),0.06)',
-          display: mod.thumbnailUrl ? 'none' : 'flex',
-        }}
-      >
-        {mod.name[0]?.toUpperCase()}
-      </div>
-
-      {/* Info */}
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-fg truncate">{mod.name}</p>
-        {mod.summary && (
-          <p className="text-xs text-fg-3 truncate leading-relaxed">{mod.summary}</p>
-        )}
-      </div>
-
-      {/* Downloads */}
-      {mod.downloadCount > 0 && (
-        <span className="text-[11px] text-fg-3 flex items-center gap-1 shrink-0">
-          <Download size={10} strokeWidth={1.5} />
-          {mod.downloadCount >= 1_000_000
-            ? `${(mod.downloadCount / 1_000_000).toFixed(1)}M`
-            : mod.downloadCount >= 1000
-            ? `${(mod.downloadCount / 1000).toFixed(0)}k`
-            : mod.downloadCount}
-        </span>
-      )}
-
-      {/* Link */}
-      {mod.websiteUrl && (
-        <a
-          href={mod.websiteUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="shrink-0 text-fg-3 hover:text-fg transition-colors"
-          onClick={e => e.stopPropagation()}
-        >
-          <ExternalLink size={13} strokeWidth={1.5} />
-        </a>
-      )}
-    </div>
   );
 }

@@ -204,4 +204,4 @@ function extractAll(zipPath, destDir, { maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES 
   });
 }
 
-module.exports = { listEntries, extractAll, DEFAULT_MAX_TOTAL_BYTES };
+module.exports = { listEntries, extractAll };

@@ -16,6 +16,8 @@ import { useI18n } from '../../../i18n';
 import { useDateLocale } from '../../../utils/dateLocale';
 import Segmented from '../../ui/Segmented';
 import ConfirmDialog from '../../ui/ConfirmDialog';
+import { formatBytes } from '../../../utils/format';
+import { copyText } from '../../../utils/clipboard';
 
 export const tab = {
   id: 'diagnostics',
@@ -23,13 +25,6 @@ export const tab = {
   labelKey: 'diagnostics.tab',
   order: 55,
 };
-
-function formatSize(bytes) {
-  if (!bytes) return '0 o';
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
-  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-  return `${bytes} o`;
-}
 
 const errMsg = (err, fallback) => err?.response?.data?.error || err?.message || fallback;
 
@@ -146,9 +141,9 @@ export default function DiagnosticsTab({ server }) {
     }
   }
 
-  async function copyText(text, successKey) {
+  async function copy(text, successKey) {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       toast.success(t(successKey));
     } catch {
       toast(text);
@@ -291,7 +286,7 @@ export default function DiagnosticsTab({ server }) {
               <button
                 type="button"
                 className="btn-secondary !h-8"
-                onClick={() => copyText(sparkState.url, 'diagnostics.sparkUrlCopied')}
+                onClick={() => copy(sparkState.url, 'diagnostics.sparkUrlCopied')}
               >
                 <Copy size={13} /> {t('diagnostics.sparkCopyUrl')}
               </button>
@@ -340,7 +335,7 @@ export default function DiagnosticsTab({ server }) {
               <button
                 type="button"
                 className="btn-secondary !h-8"
-                onClick={() => copyText(shareResult.url, 'diagnostics.sparkUrlCopied')}
+                onClick={() => copy(shareResult.url, 'diagnostics.sparkUrlCopied')}
               >
                 <Copy size={13} /> {t('diagnostics.sparkCopyUrl')}
               </button>
@@ -477,7 +472,7 @@ export default function DiagnosticsTab({ server }) {
                       <div className="min-w-0 flex-1">
                         <p className="text-[13px] font-medium text-fg truncate" title={f.filename}>{f.filename}</p>
                         <div className="flex items-center gap-1.5 text-[11.5px] text-fg-3 flex-wrap mt-0.5">
-                          <span className="font-mono">{formatSize(f.size)}</span>
+                          <span className="font-mono">{formatBytes(f.size)}</span>
                           {d && (
                             <>
                               <span>·</span>
@@ -533,7 +528,7 @@ export default function DiagnosticsTab({ server }) {
                       <button
                         type="button"
                         className="btn-secondary !h-8"
-                        onClick={() => copyText(fileQuery.data.content, 'diagnostics.contentCopied')}
+                        onClick={() => copy(fileQuery.data.content, 'diagnostics.contentCopied')}
                       >
                         <Copy size={13} /> {t('diagnostics.copyContent')}
                       </button>

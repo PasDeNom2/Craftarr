@@ -15,15 +15,9 @@ import Switch from '../../ui/Switch';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import { parseDbDate } from '../../../utils/dates';
 import { useDateLocale } from '../../../utils/dateLocale';
+import { formatBytes } from '../../../utils/format';
 
 export const block = { id: 'offsite', order: 40 };
-
-function formatBytes(bytes) {
-  if (!bytes) return '0 Ko';
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} Go`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} Mo`;
-  return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-}
 
 export default function OffsiteServerBlock({ server }) {
   const { t } = useI18n();

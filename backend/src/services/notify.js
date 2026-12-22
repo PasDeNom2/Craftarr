@@ -41,4 +41,4 @@ function notify(event) {
   send(event).catch(() => {});
 }
 
-module.exports = { notify, send, buildPayload, webhookUrl };
+module.exports = { notify, send, webhookUrl };

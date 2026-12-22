@@ -188,18 +188,18 @@ test('localZip : lit une entrée sans charger tout le zip', () => {
   assert.throws(() => openZip(write(d, 'pas-un-zip.jar', Buffer.from('nope'))));
 });
 
-test('modManager : liste, désactivation, corbeille (rien n\'est effacé), mauvais loader signalé', () => {
+test('modManager : liste, désactivation, corbeille (rien n\'est effacé), mauvais loader signalé', async () => {
   const mm = require(src('services/modManager'));
   const server = { id: 'mm-test', mc_version: '1.20.1', loader_type: 'fabric' };
   const { mods, trash } = mm.dirsOf(server.id);
   fs.mkdirSync(mods, { recursive: true });
   write(mods, 'api.jar', fabricJar('fabric-api', { provides: ['fabric'] }));
   write(mods, 'forgeonly.jar', tomlJar('forgeonly'));
-  let list = mm.listMods(server);
+  let list = await mm.listMods(server);
   assert.strictEqual(list.mods.length, 2);
   assert.ok(list.problems.some(p => /forgeonly\.jar est un mod forge/.test(p)));
   assert.strictEqual(mm.setEnabled(server, 'forgeonly.jar', false), 'forgeonly.jar.disabled');
-  list = mm.listMods(server);
+  list = await mm.listMods(server);
   assert.strictEqual(list.problems.length, 0);
   assert.strictEqual(list.mods.find(m => m.file === 'forgeonly.jar.disabled').enabled, false);
   assert.deepStrictEqual(mm.trashMods(server, ['forgeonly.jar.disabled']), ['forgeonly.jar.disabled']);

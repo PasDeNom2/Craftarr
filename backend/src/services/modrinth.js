@@ -1,4 +1,6 @@
 const axios = require('axios');
+const { cached } = require('./modListCache');
+const { readZipJson } = require('./remoteZip');
 
 const BASE_URL = 'https://api.modrinth.com/v2';
 
@@ -73,77 +75,59 @@ async function getVersion(apiKey, versionId) {
   return normalizeVersion(res.data);
 }
 
-async function getModList(apiKey, projectId) {
-  const modListCache = require('./modListCache');
-  const cacheKey = `modrinth:${projectId}`;
-  const cached = modListCache.get(cacheKey);
-  if (cached) return cached;
+const unreadablePack = () => Object.assign(
+  new Error('Le contenu de ce modpack est illisible (format inhabituel ou source indisponible)'),
+  { status: 502, expose: true },
+);
 
-  const axios = require('axios');
-  const client = createClient(apiKey);
+/** Type de contenu d'après son dossier dans le pack. */
+function kindOf(filePath) {
+  const folder = String(filePath || '').split('/')[0];
+  return { resourcepacks: 'resourcepack', shaderpacks: 'shader', datapacks: 'datapack' }[folder] || 'mod';
+}
 
-  // 1. Récupère uniquement la dernière version (limit=1)
-  const versionsRes = await client.get(`/project/${projectId}/version`, { params: { limit: 1 } });
-  const versions = versionsRes.data;
-  if (!versions.length) return [];
+/** Contenu d'un modpack, pour une version donnée ou la plus récente : { version, mods }. */
+async function getModList(apiKey, projectId, versionId = null) {
+  return cached(`modrinth:${projectId}:${versionId || 'latest'}`, () => loadModList(createClient(apiKey), projectId, versionId));
+}
 
-  // 2. Trouve le fichier mrpack
-  let mrpackUrl = null;
-  let mrpackSize = null;
-  for (const version of versions) {
-    const primary = version.files?.find(f => f.primary && f.filename?.endsWith('.mrpack'))
-      || version.files?.find(f => f.filename?.endsWith('.mrpack'));
-    if (primary) { mrpackUrl = primary.url; mrpackSize = primary.size; break; }
-  }
-  if (!mrpackUrl) return [];
+async function loadModList(client, projectId, versionId) {
+  const version = versionId
+    ? (await client.get(`/version/${versionId}`)).data
+    : (await client.get(`/project/${projectId}/version`, { params: { include_changelog: false } })).data[0];
+  const packs = (version?.files || []).filter(f => f.filename?.endsWith('.mrpack'));
+  const pack = packs.find(f => f.primary) || packs[0];
+  // Seul modrinth.index.json est lu, pas le pack entier (parfois des centaines de Mo)
+  const index = pack && await readZipJson(pack.url, 'modrinth.index.json', pack.size);
+  if (!index) throw unreadablePack();
 
-  // 3. Télécharge uniquement modrinth.index.json via Range requests ZIP
-  //    Évite de télécharger tout le mrpack (peut faire des centaines de Mo pour les gros packs)
-  const index = await require('./remoteZip').readZipJson(mrpackUrl, 'modrinth.index.json', mrpackSize);
-  if (!index) return [];
-
-  // 4. Extrait les project IDs depuis les URLs cdn.modrinth.com
-  const projectIds = [];
-  const seen = new Set();
-  // Fichiers hébergés ailleurs (CurseForge, GitHub…) : absents de l'API Modrinth, listés par nom de fichier
-  const external = [];
-  for (const file of (index.files || [])) {
-    const match = (file.downloads || []).map(url => url.match(/cdn\.modrinth\.com\/data\/([^/]+)\//)).find(Boolean);
-    if (match) {
-      if (!seen.has(match[1])) { projectIds.push(match[1]); seen.add(match[1]); }
-    } else if (/\.jar$/i.test(file.path || '')) {
+  const byProject = new Map(); // projet Modrinth → { kind, clientOnly }
+  const external = []; // hébergés ailleurs (CurseForge, GitHub…) : listés par nom de fichier
+  for (const file of index.files || []) {
+    const extra = { kind: kindOf(file.path), clientOnly: file.env?.server === 'unsupported' };
+    const id = (file.downloads || []).map(url => url.match(/cdn\.modrinth\.com\/data\/([^/]+)\//)?.[1]).find(Boolean);
+    if (id) byProject.set(id, extra);
+    else if (/\.jar$/i.test(file.path || '')) {
       const name = file.path.split('/').pop().replace(/\.jar$/i, '');
-      external.push({ id: `file:${file.path}`, name, summary: '', thumbnailUrl: null, downloadCount: 0, slug: null, websiteUrl: null, external: true });
+      external.push({ id: `file:${file.path}`, name, summary: '', thumbnailUrl: null, downloadCount: 0, websiteUrl: null, ...extra });
     }
   }
-  if (!projectIds.length && !external.length) return [];
 
-  // 5. Batch fetch en parallèle (lots de 50, toutes les requêtes en même temps)
+  const ids = [...byProject.keys()];
   const batches = [];
-  for (let i = 0; i < projectIds.length; i += 50) batches.push(projectIds.slice(i, i + 50));
+  for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+  const pages = await Promise.all(batches.map(b => client.get('/projects', { params: { ids: JSON.stringify(b) } })));
 
-  const results = await Promise.allSettled(
-    batches.map(batch => client.get('/projects', { params: { ids: JSON.stringify(batch) } }))
-  );
-
-  const mods = [];
-  for (const r of results) {
-    if (r.status === 'fulfilled') {
-      mods.push(...(r.value.data || []).map(p => ({
-        id: p.id,
-        name: p.title,
-        summary: p.description,
-        thumbnailUrl: p.icon_url || null,
-        downloadCount: p.downloads || 0,
-        slug: p.slug,
-        websiteUrl: `https://modrinth.com/mod/${p.slug}`,
-      })));
-    }
-  }
-
-  const sorted = [...mods, ...external].sort((a, b) => a.name.localeCompare(b.name));
-  modListCache.set(cacheKey, sorted);
-  return sorted;
+  const mods = pages.flatMap(r => r.data || []).map(p => ({
+    id: p.id,
+    name: p.title,
+    summary: p.description || '',
+    thumbnailUrl: p.icon_url || null,
+    downloadCount: p.downloads || 0,
+    websiteUrl: `https://modrinth.com/project/${p.slug}`,
+    ...byProject.get(p.id),
+  }));
+  return { version: version.version_number, mods: [...mods, ...external].sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
 function normalizeModpack(hit) {
@@ -157,7 +141,7 @@ function normalizeModpack(hit) {
     screenshots: (hit.gallery || []).map(g => g.url || g),
     downloadCount: hit.downloads || 0,
     categories: hit.categories || [],
-    mcVersions: hit.versions || [],
+    mcVersions: [...(hit.versions || [])].reverse(), // de la plus récente à la plus ancienne
     latestVersion: hit.latest_version || null,
     latestVersionId: hit.latest_version || null,
     hasServerPack: false,
@@ -178,7 +162,7 @@ function normalizeModpackDetail(project, members) {
     screenshots: (project.gallery || []).map(g => g.url),
     downloadCount: project.downloads || 0,
     categories: project.categories || [],
-    mcVersions: project.game_versions || [],
+    mcVersions: [...(project.game_versions || [])].reverse(),
     latestVersion: null,
     latestVersionId: null,
     hasServerPack: false,

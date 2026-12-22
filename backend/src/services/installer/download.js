@@ -90,4 +90,4 @@ function safeJoin(baseDir, relative) {
   return dest;
 }
 
-module.exports = { DOWNLOAD_RETRIES, DOWNLOAD_STALL_MS, downloadFile, downloadAny, downloadOnce, safeJoin };
+module.exports = { downloadFile, downloadAny, safeJoin };

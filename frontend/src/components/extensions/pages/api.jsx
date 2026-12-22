@@ -28,6 +28,7 @@ import {
   getOpenApiSpec,
   revokeApiKey,
 } from '../../../services/features/api-keys';
+import { copyText } from '../../../utils/clipboard';
 
 export const page = {
   // Pas « api » : nginx redirige /api vers /api/ (proxy du backend) et la page serait inaccessible en accès direct
@@ -41,11 +42,11 @@ const MAX_ACTIVE_KEYS = 25;
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 const METHOD_BADGE_CLASSES = {
-  get: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-  post: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
-  put: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-  patch: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
-  delete: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+  get: 'bg-success/15 text-success border-success/30',
+  post: 'bg-info/15 text-info border-info/30',
+  put: 'bg-warn/15 text-warn border-warn/30',
+  patch: 'bg-purple/15 text-purple border-purple/30',
+  delete: 'bg-danger/15 text-danger border-danger/30',
 };
 
 function formatDate(raw, lang) {
@@ -141,7 +142,7 @@ function buildCurlSnippet(op, origin) {
 
 async function copyToClipboard(text, t, onCopied) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     toast.success(t('apiKeys.copiedToast'));
     if (onCopied) onCopied();
   } catch {
@@ -261,21 +262,20 @@ function ApiKeysPanel() {
     <div className="space-y-4">
       <div className="card p-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Shield className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <Shield className="w-5 h-5 text-success shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <p className="text-sm text-zinc-200">{t('apiKeys.securityHint')}</p>
-            <p className="text-xs text-zinc-400">
+            <p className="text-sm text-fg">{t('apiKeys.securityHint')}</p>
+            <p className="text-xs text-fg-2">
               {t('apiKeys.activeQuota', { count: ownActiveCount, max: MAX_ACTIVE_KEYS })}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           {isAdmin && (
-            <Switch
-              checked={showAll}
-              onChange={setShowAll}
-              label={t('apiKeys.showAllToggle')}
-            />
+            <label className="flex items-center gap-2 text-[12.5px] text-fg-2 cursor-pointer">
+              <span>{t('apiKeys.showAllToggle')}</span>
+              <Switch checked={showAll} onChange={setShowAll} label={t('apiKeys.showAllToggle')} />
+            </label>
           )}
           <button
             type="button"
@@ -289,20 +289,20 @@ function ApiKeysPanel() {
       </div>
 
       {error && (
-        <div className="card p-4 border-rose-500/40 bg-rose-500/10 text-sm text-rose-300">
+        <div className="card p-4 border-danger/40 bg-danger/10 text-sm text-danger">
           {error}
         </div>
       )}
 
       <div className="card overflow-hidden">
         {loading ? (
-          <div className="p-6 text-sm text-zinc-400">...</div>
+          <div className="p-6 text-sm text-fg-2">...</div>
         ) : keys.length === 0 ? (
-          <div className="p-8 text-center text-sm text-zinc-400">{t('apiKeys.empty')}</div>
+          <div className="p-8 text-center text-sm text-fg-2">{t('apiKeys.empty')}</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-zinc-800/80 text-xs uppercase text-zinc-400">
+              <thead className="border-b border-line text-xs uppercase text-fg-2">
                 <tr>
                   <th className="px-4 py-3 font-medium">{t('apiKeys.columns.name')}</th>
                   <th className="px-4 py-3 font-medium">{t('apiKeys.columns.prefix')}</th>
@@ -316,26 +316,26 @@ function ApiKeysPanel() {
                   <th className="px-4 py-3 font-medium text-right">{t('apiKeys.columns.actions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/60">
+              <tbody className="divide-y divide-line">
                 {keys.map((item) => {
                   const status = deriveKeyStatus(item);
                   const lastUsed = formatDate(item.last_used_at, lang);
                   const expires = formatDate(item.expires_at, lang);
                   return (
-                    <tr key={item.id} className="hover:bg-zinc-900/40">
-                      <td className="px-4 py-3 font-medium text-zinc-100">{item.name}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-zinc-300">
+                    <tr key={item.id} className="hover:bg-surface">
+                      <td className="px-4 py-3 font-medium text-fg">{item.name}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-fg-2">
                         cra_{item.prefix}…
                       </td>
                       {isAdmin && showAll && (
-                        <td className="px-4 py-3 text-zinc-300">{item.username || '—'}</td>
+                        <td className="px-4 py-3 text-fg-2">{item.username || '—'}</td>
                       )}
                       <td className="px-4 py-3">
                         <span
                           className={`badge ${
                             item.read_only
-                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                              : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              ? 'bg-info/15 text-info border-info/30'
+                              : 'bg-warn/15 text-warn border-warn/30'
                           }`}
                         >
                           {item.read_only ? t('apiKeys.mode.readOnly') : t('apiKeys.mode.readWrite')}
@@ -345,19 +345,19 @@ function ApiKeysPanel() {
                         <span
                           className={`badge ${
                             status === 'active'
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              ? 'bg-success/15 text-success border-success/30'
                               : status === 'expired'
-                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                : 'bg-zinc-700/40 text-zinc-400 border-zinc-600/40'
+                                ? 'bg-warn/15 text-warn border-warn/30'
+                                : 'bg-surface-3 text-fg-2 border-line-strong'
                           }`}
                         >
                           {t(`apiKeys.status.${status}`)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-zinc-300 whitespace-nowrap">
+                      <td className="px-4 py-3 text-fg-2 whitespace-nowrap">
                         {lastUsed || t('apiKeys.neverUsed')}
                       </td>
-                      <td className="px-4 py-3 text-zinc-300 whitespace-nowrap">
+                      <td className="px-4 py-3 text-fg-2 whitespace-nowrap">
                         {expires || t('apiKeys.neverExpires')}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -389,7 +389,7 @@ function ApiKeysPanel() {
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4">
           {createError && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300">
+            <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-sm text-danger">
               {createError}
             </div>
           )}
@@ -410,13 +410,13 @@ function ApiKeysPanel() {
             />
           </div>
 
-          <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 space-y-1.5">
+          <div className="p-3 rounded-lg bg-surface border border-line space-y-1.5">
             <Switch
               checked={readOnly}
               onChange={setReadOnly}
               label={t('apiKeys.createModal.readOnlyLabel')}
             />
-            <p className="text-xs text-zinc-400">{t('apiKeys.createModal.readOnlyHelp')}</p>
+            <p className="text-xs text-fg-2">{t('apiKeys.createModal.readOnlyHelp')}</p>
           </div>
 
           <div>
@@ -480,13 +480,13 @@ function ApiKeysPanel() {
       >
         {revealedKey && (
           <div className="space-y-4">
-            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-sm text-amber-200">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="p-3 rounded-lg bg-warn/10 border border-warn/30 flex items-start gap-2.5 text-sm text-warn">
+              <AlertTriangle className="w-4 h-4 text-warn shrink-0 mt-0.5" />
               <span>{t('apiKeys.revealModal.warning')}</span>
             </div>
 
-            <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2">
-              <code className="font-mono text-xs sm:text-sm text-emerald-300 break-all select-all">
+            <div className="p-3 rounded-lg bg-bg-2 border border-line flex items-center justify-between gap-2">
+              <code className="font-mono text-xs sm:text-sm text-success break-all select-all">
                 {revealedKey.key}
               </code>
               <button
@@ -494,12 +494,12 @@ function ApiKeysPanel() {
                 className="btn-secondary shrink-0 inline-flex items-center gap-1.5 text-xs"
                 onClick={() => copyToClipboard(revealedKey.key, t, () => setCopiedSecret(true))}
               >
-                {copiedSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedSecret ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedSecret ? t('apiKeys.copiedBtn') : t('apiKeys.copyBtn')}</span>
               </button>
             </div>
 
-            <p className="text-xs text-zinc-400 font-mono">{t('apiKeys.revealModal.usageHint')}</p>
+            <p className="text-xs text-fg-2 font-mono">{t('apiKeys.revealModal.usageHint')}</p>
 
             <div className="flex justify-end pt-1">
               <button
@@ -633,13 +633,13 @@ function OpenApiDocsPanel() {
   }
 
   if (loading) {
-    return <div className="card p-6 text-sm text-zinc-400">{t('apiKeys.docs.loading')}</div>;
+    return <div className="card p-6 text-sm text-fg-2">{t('apiKeys.docs.loading')}</div>;
   }
 
   if (error || !spec) {
     return (
-      <div className="card p-6 flex items-center justify-between gap-4 border-rose-500/40 bg-rose-500/10">
-        <span className="text-sm text-rose-300">{error || t('apiKeys.docs.loadError')}</span>
+      <div className="card p-6 flex items-center justify-between gap-4 border-danger/40 bg-danger/10">
+        <span className="text-sm text-danger">{error || t('apiKeys.docs.loadError')}</span>
         <button type="button" className="btn-secondary" onClick={loadSpec}>
           {t('apiKeys.docs.retry')}
         </button>
@@ -652,7 +652,7 @@ function OpenApiDocsPanel() {
       <div className="card p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-1 flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-fg-2 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               id="openapi-search"
               type="search"
@@ -679,7 +679,7 @@ function OpenApiDocsPanel() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <span className="text-xs text-zinc-400">
+          <span className="text-xs text-fg-2">
             {t('apiKeys.docs.endpointsCount', { count: totalCount })}
           </span>
           <a
@@ -695,24 +695,24 @@ function OpenApiDocsPanel() {
       </div>
 
       {groups.length === 0 ? (
-        <div className="card p-8 text-center text-sm text-zinc-400">{t('apiKeys.docs.noResults')}</div>
+        <div className="card p-8 text-center text-sm text-fg-2">{t('apiKeys.docs.noResults')}</div>
       ) : (
         <div className="space-y-4">
           {groups.map((group) => (
             <section key={group.name} className="card overflow-hidden">
-              <div className="px-4 py-3 border-b border-zinc-800/80 bg-zinc-900/40 flex flex-wrap items-baseline justify-between gap-2">
+              <div className="px-4 py-3 border-b border-line bg-surface flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">{group.name}</h3>
+                  <h3 className="text-sm font-semibold text-fg">{group.name}</h3>
                   {group.description && (
-                    <p className="text-xs text-zinc-400 mt-0.5">{group.description}</p>
+                    <p className="text-xs text-fg-2 mt-0.5">{group.description}</p>
                   )}
                 </div>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-fg-3">
                   {t('apiKeys.docs.endpointsCount', { count: group.operations.length })}
                 </span>
               </div>
 
-              <div className="divide-y divide-zinc-800/60">
+              <div className="divide-y divide-line">
                 {group.operations.map((op) => {
                   const isOpen = Boolean(expanded[op.id]);
                   const authKind = getAuthKind(op.security);
@@ -730,35 +730,35 @@ function OpenApiDocsPanel() {
                         type="button"
                         onClick={() => toggleExpand(op.id)}
                         aria-expanded={isOpen}
-                        className="w-full px-4 py-3 text-left flex flex-wrap items-center gap-3 hover:bg-zinc-900/40 transition-colors"
+                        className="w-full px-4 py-3 text-left flex flex-wrap items-center gap-3 hover:bg-surface transition-colors"
                       >
                         {isOpen
-                          ? <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
-                          : <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />}
+                          ? <ChevronDown className="w-4 h-4 text-fg-2 shrink-0" />
+                          : <ChevronRight className="w-4 h-4 text-fg-2 shrink-0" />}
 
                         <span
                           className={`badge font-mono uppercase text-[11px] w-16 justify-center shrink-0 ${
-                            METHOD_BADGE_CLASSES[op.method] || 'bg-zinc-700/40 text-zinc-200 border-zinc-600'
+                            METHOD_BADGE_CLASSES[op.method] || 'bg-surface-3 text-fg border-line-strong'
                           }`}
                         >
                           {op.method}
                         </span>
 
-                        <code className="font-mono text-xs sm:text-sm text-zinc-100 break-all">
+                        <code className="font-mono text-xs sm:text-sm text-fg break-all">
                           {op.path}
                         </code>
 
-                        <span className="text-xs sm:text-sm text-zinc-400 flex-1 min-w-[180px]">
+                        <span className="text-xs sm:text-sm text-fg-2 flex-1 min-w-[180px]">
                           {op.summary}
                         </span>
 
                         <span
                           className={`badge text-[11px] shrink-0 ${
                             authKind === 'public'
-                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                              ? 'bg-success/10 text-success border-success/25'
                               : authKind === 'session'
-                                ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-                                : 'bg-zinc-800 text-zinc-300 border-zinc-700'
+                                ? 'bg-warn/10 text-warn border-warn/25'
+                                : 'bg-surface-2 text-fg-2 border-line-strong'
                           }`}
                         >
                           {authLabel}
@@ -766,35 +766,35 @@ function OpenApiDocsPanel() {
                       </button>
 
                       {isOpen && (
-                        <div className="px-4 pb-4 pt-2 bg-zinc-950/50 border-t border-zinc-800/50 space-y-4 text-xs">
+                        <div className="px-4 pb-4 pt-2 bg-bg-2 border-t border-line space-y-4 text-xs">
                           {op.description && (
-                            <p className="text-zinc-300">{op.description}</p>
+                            <p className="text-fg-2">{op.description}</p>
                           )}
 
                           {op.parameters.length > 0 && (
                             <div className="space-y-1.5">
-                              <h4 className="font-semibold text-zinc-300 uppercase tracking-wider text-[11px]">
+                              <h4 className="font-semibold text-fg-2 uppercase tracking-wider text-[11px]">
                                 {t('apiKeys.docs.parameters')}
                               </h4>
-                              <div className="rounded-lg border border-zinc-800 divide-y divide-zinc-800/70">
+                              <div className="rounded-lg border border-line divide-y divide-line">
                                 {op.parameters.map((p) => (
                                   <div key={`${p.in}-${p.name}`} className="px-3 py-2 flex flex-wrap items-center gap-2">
-                                    <code className="font-mono text-zinc-100">{p.name}</code>
-                                    <span className="badge bg-zinc-800 text-zinc-300 border-zinc-700">
+                                    <code className="font-mono text-fg">{p.name}</code>
+                                    <span className="badge bg-surface-2 text-fg-2 border-line-strong">
                                       {p.in === 'path' ? t('apiKeys.docs.paramInPath') : t('apiKeys.docs.paramInQuery')}
                                     </span>
                                     {p.required && (
-                                      <span className="badge bg-rose-500/15 text-rose-300 border-rose-500/30">
+                                      <span className="badge bg-danger/15 text-danger border-danger/30">
                                         {t('apiKeys.docs.paramRequired')}
                                       </span>
                                     )}
                                     {p.schema?.type && (
-                                      <span className="font-mono text-zinc-400">
+                                      <span className="font-mono text-fg-2">
                                         {Array.isArray(p.schema.type) ? p.schema.type.join(' | ') : p.schema.type}
                                         {Array.isArray(p.schema.enum) ? ` (${p.schema.enum.join(', ')})` : ''}
                                       </span>
                                     )}
-                                    {p.description && <span className="text-zinc-400">{p.description}</span>}
+                                    {p.description && <span className="text-fg-2">{p.description}</span>}
                                   </div>
                                 ))}
                               </div>
@@ -803,11 +803,11 @@ function OpenApiDocsPanel() {
 
                           {op.requestBody && (
                             <div className="space-y-1.5">
-                              <h4 className="font-semibold text-zinc-300 uppercase tracking-wider text-[11px]">
+                              <h4 className="font-semibold text-fg-2 uppercase tracking-wider text-[11px]">
                                 {t('apiKeys.docs.requestBody')}
                               </h4>
                               {jsonReq ? (
-                                <pre className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-zinc-200 overflow-x-auto">
+                                <pre className="p-3 rounded-lg bg-bg-2 border border-line font-mono text-fg overflow-x-auto">
                                   {JSON.stringify(
                                     jsonReq.example !== undefined
                                       ? jsonReq.example
@@ -817,7 +817,7 @@ function OpenApiDocsPanel() {
                                   )}
                                 </pre>
                               ) : (
-                                <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-zinc-300">
+                                <div className="p-2.5 rounded-lg bg-bg-2 border border-line font-mono text-fg-2">
                                   {Object.keys(op.requestBody.content || {}).join(', ')}
                                 </div>
                               )}
@@ -825,25 +825,25 @@ function OpenApiDocsPanel() {
                           )}
 
                           <div className="space-y-1.5">
-                            <h4 className="font-semibold text-zinc-300 uppercase tracking-wider text-[11px]">
+                            <h4 className="font-semibold text-fg-2 uppercase tracking-wider text-[11px]">
                               {t('apiKeys.docs.responses')}
                             </h4>
-                            <div className="rounded-lg border border-zinc-800 divide-y divide-zinc-800/70">
+                            <div className="rounded-lg border border-line divide-y divide-line">
                               {Object.entries(op.responses).map(([code, resp]) => {
                                 const codeNum = Number(code);
                                 const respClass = codeNum >= 200 && codeNum < 300
-                                  ? 'text-emerald-300'
+                                  ? 'text-success'
                                   : codeNum >= 400
-                                    ? 'text-rose-300'
-                                    : 'text-zinc-300';
+                                    ? 'text-danger'
+                                    : 'text-fg-2';
                                 return (
                                   <div key={code} className="px-3 py-2 space-y-1.5">
                                     <div className="flex items-center gap-3">
                                       <span className={`font-mono font-semibold ${respClass}`}>{code}</span>
-                                      <span className="text-zinc-300">{resp.description}</span>
+                                      <span className="text-fg-2">{resp.description}</span>
                                     </div>
                                     {resp.content?.['application/json']?.example !== undefined && (
-                                      <pre className="p-2 rounded bg-zinc-950 border border-zinc-800/80 font-mono text-zinc-300 overflow-x-auto">
+                                      <pre className="p-2 rounded bg-bg-2 border border-line font-mono text-fg-2 overflow-x-auto">
                                         {JSON.stringify(resp.content['application/json'].example, null, 2)}
                                       </pre>
                                     )}
@@ -855,7 +855,7 @@ function OpenApiDocsPanel() {
 
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
-                              <h4 className="font-semibold text-zinc-300 uppercase tracking-wider text-[11px]">
+                              <h4 className="font-semibold text-fg-2 uppercase tracking-wider text-[11px]">
                                 {t('apiKeys.docs.curlExample')}
                               </h4>
                               <button
@@ -864,12 +864,12 @@ function OpenApiDocsPanel() {
                                 onClick={() => copyToClipboard(curlCmd, t, () => setCopiedId(op.id))}
                               >
                                 {copiedId === op.id
-                                  ? <Check className="w-3 h-3 text-emerald-400" />
+                                  ? <Check className="w-3 h-3 text-success" />
                                   : <Copy className="w-3 h-3" />}
                                 <span>{copiedId === op.id ? t('apiKeys.copiedBtn') : t('apiKeys.docs.copyCurl')}</span>
                               </button>
                             </div>
-                            <pre className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-emerald-300/90 overflow-x-auto">
+                            <pre className="p-3 rounded-lg bg-bg-2 border border-line font-mono text-success overflow-x-auto">
                               {curlCmd}
                             </pre>
                           </div>
