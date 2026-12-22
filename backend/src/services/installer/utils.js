@@ -63,6 +63,15 @@ function formatFailures(failures) {
   return failures.length > 10 ? `${shown} … (+${failures.length - 10})` : shown;
 }
 
+/** Échec listant les fichiers manquants (nom, page de téléchargement) pour que l'interface aide à les ajouter. */
+function missingFilesError(failures) {
+  const names = failures.map(f => (f.reason && f.reason !== 'téléchargement impossible' ? `${f.name} (${f.reason})` : f.name));
+  return Object.assign(
+    new Error(`${failures.length} fichier(s) du modpack n'ont pas pu être téléchargés : ${formatFailures(names)}`),
+    { failures },
+  );
+}
+
 function extractMcVer(versions = []) {
   // Minecraft : 1.x.y ou schéma annuel 26.x.y (voir mcVersion.js).
   // Ignore les versions Forge (47.2.0) et les tags de loader ("NeoForge", "Server"…).
@@ -101,6 +110,7 @@ module.exports = {
   writePackMeta,
   ramAdvice,
   formatFailures,
+  missingFilesError,
   extractMcVer,
   detectLoader,
   cleanForReinstall,

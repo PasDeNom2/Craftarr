@@ -6,7 +6,8 @@ const path = require('path');
 /** @typedef {import('../../types').ServerRow} ServerRow */
 
 /**
- * @typedef {Omit<ServerRow, 'whitelist_enabled' | 'online_mode' | 'auto_update' | 'needs_recreate' | 'pregen_enabled' | 'pregen_pause_players' | 'pregen_worlds'> & {
+ * @typedef {Omit<ServerRow, 'whitelist_enabled' | 'online_mode' | 'auto_update' | 'needs_recreate' | 'pregen_enabled' | 'pregen_pause_players' | 'pregen_worlds' | 'install_error'> & {
+ *   install_error: { kind: string, message: string, failures: object[], at: string } | null,
  *   whitelist_enabled: boolean,
  *   online_mode: boolean,
  *   auto_update: boolean,
@@ -42,6 +43,15 @@ function getUpload() {
 }
 
 /**
+ * @param {string | null} raw
+ * @returns {any}
+ */
+function parseJson(raw) {
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+/**
  * Formate une ligne SQLite `servers` pour l'API (booléens et dimensions).
  * @param {ServerRow} row
  * @returns {FormattedServer}
@@ -49,6 +59,7 @@ function getUpload() {
 function formatServer(row) {
   return {
     ...row,
+    install_error: parseJson(row.install_error),
     whitelist_enabled: !!row.whitelist_enabled,
     online_mode: row.online_mode !== 0,
     auto_update: !!row.auto_update,

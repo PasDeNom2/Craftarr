@@ -35,7 +35,8 @@ async function probe(url) {
   };
 }
 
-async function readEntryByRange(url, size, entryName) {
+/** Répertoire central d'un zip distant : [{ name, method, crc, compressedSize, size, localOffset }]. */
+async function readDirectory(url, size) {
   // 1. EOCD (22 octets + commentaire éventuel, 64 Ko max)
   const tailSize = Math.min(65557, size);
   const tail = await getRange(url, size - tailSize, size - 1);
@@ -48,24 +49,27 @@ async function readEntryByRange(url, size, entryName) {
   const cdOffset = tail.readUInt32LE(eocd + 16);
   if (cdOffset === 0xFFFFFFFF || cdSize === 0xFFFFFFFF) throw new Error('zip64 non géré');
 
-  // 2. Répertoire central → position de l'entrée
-  const cd = await getRange(url, cdOffset, cdOffset + cdSize - 1);
+  // 2. Répertoire central
+  const cd = cdSize ? await getRange(url, cdOffset, cdOffset + cdSize - 1) : Buffer.alloc(0);
+  const entries = [];
   let pos = 0;
-  let entry = null;
   while (pos + 46 <= cd.length && cd.readUInt32LE(pos) === 0x02014b50) {
-    const method = cd.readUInt16LE(pos + 10);
-    const compressedSize = cd.readUInt32LE(pos + 20);
     const nameLen = cd.readUInt16LE(pos + 28);
-    const extraLen = cd.readUInt16LE(pos + 30);
-    const commentLen = cd.readUInt16LE(pos + 32);
-    const localOffset = cd.readUInt32LE(pos + 42);
-    const name = cd.slice(pos + 46, pos + 46 + nameLen).toString('utf8');
-    if (name === entryName) { entry = { method, compressedSize, localOffset }; break; }
-    pos += 46 + nameLen + extraLen + commentLen;
+    entries.push({
+      name: cd.subarray(pos + 46, pos + 46 + nameLen).toString('utf8'),
+      method: cd.readUInt16LE(pos + 10),
+      crc: cd.readUInt32LE(pos + 16),
+      compressedSize: cd.readUInt32LE(pos + 20),
+      size: cd.readUInt32LE(pos + 24),
+      localOffset: cd.readUInt32LE(pos + 42),
+    });
+    pos += 46 + nameLen + cd.readUInt16LE(pos + 30) + cd.readUInt16LE(pos + 32);
   }
-  if (!entry) return null;
+  return entries;
+}
 
-  // 3. En-tête local (longueurs propres au fichier) puis données compressées
+/** Contenu d'une entrée du répertoire central (en-tête local, puis données compressées). */
+async function readListedEntry(url, entry) {
   const lh = await getRange(url, entry.localOffset, entry.localOffset + 29);
   const dataStart = entry.localOffset + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28);
   const data = entry.compressedSize
@@ -74,6 +78,27 @@ async function readEntryByRange(url, size, entryName) {
   if (entry.method === 8) return zlib.inflateRawSync(data);
   if (entry.method === 0) return data;
   throw new Error(`compression ${entry.method} non gérée`);
+}
+
+async function readEntryByRange(url, size, entryName) {
+  const entry = (await readDirectory(url, size)).find(e => e.name === entryName);
+  return entry ? readListedEntry(url, entry) : null;
+}
+
+/**
+ * Liste des fichiers d'un zip distant sans le télécharger : { url, entries }, ou null si le
+ * serveur de fichiers ne le permet pas.
+ */
+async function listZip(url, knownSize = 0) {
+  try {
+    const info = await probe(url);
+    const size = info.size || knownSize;
+    if (!info.ranges || !size) return null;
+    return { url: info.finalUrl, entries: await readDirectory(info.finalUrl, size) };
+  } catch (err) {
+    console.warn(`[remoteZip] Liste impossible (${err.message}) : ${url.slice(0, 80)}`);
+    return null;
+  }
 }
 
 async function readEntryFull(url, entryName) {
@@ -118,4 +143,4 @@ async function readZipJson(url, entryName, knownSize = 0) {
   try { return JSON.parse(buf.toString('utf8')); } catch { return null; }
 }
 
-module.exports = { readZipJson, _internals: { readEntryByRange } };
+module.exports = { readZipJson, listZip, readListedEntry, _internals: { readEntryByRange } };

@@ -11,6 +11,8 @@ const curseforge = require('./curseforge');
 const modrinth = require('./modrinth');
 const serverLock = require('./serverLock');
 
+const installProgress = require('./installer/progress');
+
 const { execSync } = require('child_process');
 
 let io;
@@ -18,7 +20,7 @@ function setIo(ioInstance) { io = ioInstance; }
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
 
-async function checkServerUpdate(server) {
+async function checkServerUpdate(server, { strict = false } = {}) {
   const db = getDb();
   const sourceRow = db.prepare('SELECT * FROM api_sources WHERE id = ?').get(server.modpack_source);
   if (!sourceRow) return null;
@@ -53,6 +55,7 @@ async function checkServerUpdate(server) {
     }
   } catch (err) {
     console.error(`[Updater] Erreur check update ${server.id}:`, err.message);
+    if (strict) throw Object.assign(new Error('La source du modpack ne répond pas : réessayez dans quelques minutes'), { status: 502, expose: true });
     return null;
   }
 
@@ -115,6 +118,7 @@ async function applyUpdate(server, updateInfo) {
   try {
     return await doApplyUpdate(server, updateInfo);
   } finally {
+    installProgress.clear(server.id);
     release();
   }
 }
@@ -142,7 +146,13 @@ async function doApplyUpdate(server, updateInfo) {
   `).run(histId, server.id, server.modpack_version, updateInfo.latestVersion, updateInfo.changelog || null);
 
   db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('updating', server.id);
-  if (io) io.to(`server:${server.id}`).emit('server:update-start', { serverId: server.id, ...updateInfo });
+  installer.saveInstallError?.(server.id);
+  if (io) {
+    io.emit('server:status', { serverId: server.id, status: 'updating' });
+    io.to(`server:${server.id}`).emit('server:update-start', { serverId: server.id, ...updateInfo });
+  }
+  installProgress.clear(server.id);
+  installProgress.progress(server.id, 'backup', 'Sauvegarde du serveur avant la mise à jour', 3);
   // Journal de reprise : si le backend s'arrête en pleine mise à jour, recoverInterruptedUpdates()
   // remet l'ancienne installation en place au prochain démarrage (voir plus bas)
   writeUpdateState(baseDir, { histId, previous, phase: 'installing' });
@@ -155,6 +165,7 @@ async function doApplyUpdate(server, updateInfo) {
 
     // 2. Arrêt et suppression du container existant (le monde est sauvegardé à l'arrêt)
     if (server.container_id) {
+      installProgress.progress(server.id, 'backup', 'Arrêt du serveur', 12);
       try { await dockerService.stopContainer(server.container_id); } catch {}
       await dockerService.removeContainer(server.container_id);
       db.prepare('UPDATE servers SET container_id = NULL, container_name = NULL WHERE id = ?').run(server.id);
@@ -167,6 +178,7 @@ async function doApplyUpdate(server, updateInfo) {
     console.log(`[Updater] Installation fraîche de ${updateInfo.latestVersion} (staging)…`);
     await installer.freshInstallModpack(serverWithNewVersion, stagingDir);
 
+    installProgress.progress(server.id, 'swap', 'Reprise du monde et des réglages', 84);
     // 4. Bascule + reprise des données utilisateur depuis l'ancienne installation
     if (fs.existsSync(oldDir)) fs.rmSync(oldDir, { recursive: true, force: true });
     fs.renameSync(serverDir, oldDir);
@@ -177,6 +189,7 @@ async function doApplyUpdate(server, updateInfo) {
     fixOwnership(serverDir);
 
     // 5. Nouveau container avec les env vars de la nouvelle version
+    installProgress.progress(server.id, 'container', 'Création du nouveau container', 92);
     await recreateAndStart(server.id, { start: wasRunning });
     writeUpdateState(baseDir, { histId, previous, phase: 'done' });
     await fs.promises.rm(oldDir, { recursive: true, force: true });
@@ -193,13 +206,14 @@ async function doApplyUpdate(server, updateInfo) {
       changelog: updateInfo.changelog,
       status: wasRunning ? 'starting' : 'stopped',
     });
+    if (io) io.emit('server:status', { serverId: server.id, status: wasRunning ? 'starting' : 'stopped' });
+    installer.verifyPack?.(server.id);
 
     console.log(`[Updater] Serveur ${server.id} mis à jour vers ${updateInfo.latestVersion}`);
     require('./notify').notify({ serverName: server.name, level: 'success', title: 'Mise à jour réussie', message: `${server.modpack_version || '?'} → ${updateInfo.latestVersion}` });
   } catch (err) {
     console.error(`[Updater] Échec update serveur ${server.id}:`, err.message);
     db.prepare('UPDATE update_history SET status = ? WHERE id = ?').run('failed', histId);
-    if (io) io.to(`server:${server.id}`).emit('server:update-error', { serverId: server.id, error: err.message });
     require('./notify').notify({ serverName: server.name, level: 'warn', title: 'Mise à jour annulée', message: `${updateInfo.latestVersion} : ${err.message}. L'ancienne version a été remise en place.` });
 
     // Rollback : remettre l'ancienne installation et la redémarrer
@@ -217,6 +231,13 @@ async function doApplyUpdate(server, updateInfo) {
     } catch (rollbackErr) {
       db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('error', server.id);
       console.error(`[Updater] Rollback impossible pour ${server.id}:`, rollbackErr.message);
+    }
+    // Après la remise en place : l'interface affichait « Mise à jour » sans jamais dire qu'elle avait échoué
+    installer.saveInstallError?.(server.id, err, 'update');
+    if (io) {
+      const { status } = db.prepare('SELECT status FROM servers WHERE id = ?').get(server.id) || {};
+      io.emit('server:status', { serverId: server.id, status });
+      io.to(`server:${server.id}`).emit('server:update-error', { serverId: server.id, serverName: server.name, version: updateInfo.latestVersion, error: err.message });
     }
   }
 }

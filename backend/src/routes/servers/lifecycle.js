@@ -19,6 +19,7 @@ const validate = require('../../services/validate');
 const { requireIdle } = serverLock;
 const events = require('../../services/events');
 const power = require('../../services/power');
+const installProgress = require('../../services/installer/progress');
 
 /** Rayon de pré-génération borné (blocs) */
 const clampRadius = r => Math.max(500, Math.min(20000, Math.round(+r || 3000)));
@@ -28,6 +29,10 @@ const router = express.Router();
 const ALL_PERMS = ['view', 'console', 'power', 'files', 'players', 'backups', 'manage'];
 const withPerms = (s, req) => ({
   ...formatServer(s),
+  // Avancement de l'installation ou de la mise à jour en cours (tableau de bord, page rechargée)
+  install: ['installing', 'updating'].includes(s.status) ? installProgress.snapshot(s.id) : null,
+  online_players: s.status === 'running'
+    ? getDb().prepare('SELECT COUNT(*) AS n FROM players WHERE server_id = ? AND is_online = 1').get(s.id).n : 0,
   my_perms: req.permsFor ? req.permsFor(s.id) : [...ALL_PERMS],
 });
 
@@ -209,7 +214,8 @@ async function runInstallModsInBackground(db, server) {
   }
 }
 
-// POST /api/servers/:id/reinstall — Relance l'installation depuis zéro (pour les serveurs en erreur sans container)
+// POST /api/servers/:id/reinstall — Relance l'installation d'un serveur en erreur.
+// { resume: true } : garde ce qui est déjà téléchargé ; { skipMissing: true } : continue sans les fichiers introuvables.
 router.post('/:id/reinstall', authMiddleware, requireIdle, async (req, res, next) => {
   try {
     const db = getDb();
@@ -220,12 +226,13 @@ router.post('/:id/reinstall', authMiddleware, requireIdle, async (req, res, next
     // Repartir d'un dossier propre (monde et fichiers joueurs conservés) : les restes d'une
     // tentative précédente (autres mods, autre loader) faisaient crasher la nouvelle installation
     if (server.container_id) await dockerService.removeContainer(server.container_id).catch(() => {});
-    installer.cleanForReinstall(path.join(DATA_PATH, 'servers', server.id, 'server'));
+    const resume = req.body?.resume === true || req.body?.skipMissing === true;
+    if (!resume) installer.cleanForReinstall(path.join(DATA_PATH, 'servers', server.id, 'server'));
     db.prepare("UPDATE servers SET status = 'installing', container_id = NULL WHERE id = ?").run(server.id);
     const updatedServer = db.prepare('SELECT * FROM servers WHERE id = ?').get(server.id);
     res.json({ ok: true });
 
-    installer.installServer(updatedServer).catch(err => {
+    installer.installServer(updatedServer, { confirmed: resume, skipMissing: req.body?.skipMissing === true }).catch(err => {
       console.error(`[reinstall] Erreur pour ${server.id}:`, err.message);
       db.prepare("UPDATE servers SET status = 'error' WHERE id = ?").run(server.id);
     });
@@ -385,7 +392,7 @@ router.post('/:id/update', authMiddleware, requireIdle, async (req, res, next) =
       );
     } else {
       // Vérifie si une version plus récente est disponible
-      const updateInfo = await updater.checkServerUpdate(server);
+      const updateInfo = await updater.checkServerUpdate(server, { strict: true });
       if (!updateInfo) {
         return res.json({ ok: true, upToDate: true, message: 'Déjà à jour' });
       }
@@ -397,6 +404,14 @@ router.post('/:id/update', authMiddleware, requireIdle, async (req, res, next) =
   } catch (err) {
     next(err);
   }
+});
+
+// DELETE /api/servers/:id/install-error — Masque le message du dernier échec
+router.delete('/:id/install-error', authMiddleware, (req, res, next) => {
+  try {
+    getDb().prepare('UPDATE servers SET install_error = NULL WHERE id = ?').run(req.params.id);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
 });
 
 // PATCH /api/servers/:id — Modifier les paramètres du serveur

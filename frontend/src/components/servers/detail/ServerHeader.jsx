@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
-  Play, Square, RotateCcw, Trash2, ArrowUp, Package,
+  Play, Square, RotateCcw, Trash2, Package,
   AlertTriangle, Pencil, Copy, Gamepad2, Layers3, MemoryStick, Moon,
 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
@@ -15,15 +15,12 @@ export default function ServerHeader({
   tabs,
   activeTab,
   onTabChange,
-  scrolled,
   address,
   startMut,
   stopMut,
   restartMut,
-  reinstallMut,
   deleteMut,
   onRequestPowerAction,
-  onOpenUpdate,
   onOpenDelete,
   onCopyAddress,
   onIconChange,
@@ -56,9 +53,9 @@ export default function ServerHeader({
   }, [activeTab, tabs.length]);
 
   const isBusy = startMut.isPending || stopMut.isPending || restartMut.isPending;
-  const canStart = ['stopped', 'error'].includes(server.status);
+  // Sans container, l'installation n'est pas terminée : l'aperçu propose de la reprendre
+  const canStart = ['stopped', 'error'].includes(server.status) && !!server.container_id;
   const canStop = ['running', 'starting'].includes(server.status);
-  const canUpdate = ['running', 'stopped'].includes(server.status);
 
   const meta = [
     { icon: Package, value: server.modpack_name },
@@ -76,12 +73,8 @@ export default function ServerHeader({
 
   return (
     <header
-      className={clsx(
-        // Collant à partir de 640 px seulement : sur mobile l'en-tête replié occupe trop d'écran
-        'sm:sticky sm:top-0 z-20 shrink-0 backdrop-blur-md border-b transition-colors',
-        scrolled ? 'border-line' : 'border-transparent',
-      )}
-      style={{ backgroundColor: 'rgba(var(--bg-rgb), 0.8)' }}
+      // Collant à partir de 640 px seulement : sur mobile l'en-tête occupe trop d'écran
+      className="sm:sticky sm:top-0 z-20 shrink-0 bg-bg border-b border-line xl:pb-5"
     >
       <div className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5">
         <div className="flex items-start justify-between gap-4 sm:gap-6 flex-wrap">
@@ -166,13 +159,7 @@ export default function ServerHeader({
           {/* Actions */}
           {(canPower || canManage || canDelete) && (
             <div className="flex items-center gap-2 flex-wrap max-w-full">
-              {server.status === 'error' && !server.container_id ? (
-                canManage && (
-                  <button className="btn-primary min-h-[40px] sm:min-h-0" onClick={() => reinstallMut.mutate()} disabled={reinstallMut.isPending}>
-                    <RotateCcw size={14} strokeWidth={2} /> {t('server.actions.reinstall')}
-                  </button>
-                )
-              ) : canPower && canStart && (
+              {canPower && canStart && (
                 <button className="btn-primary min-h-[40px] sm:min-h-0" onClick={() => startMut.mutate()} disabled={isBusy}>
                   <Play size={13} strokeWidth={2} fill="currentColor" /> {startMut.isPending ? '…' : t('server.actions.start')}
                 </button>
@@ -186,11 +173,6 @@ export default function ServerHeader({
                     <Square size={11} strokeWidth={2} fill="currentColor" /> {stopMut.isPending ? '…' : t('server.actions.stop')}
                   </button>
                 </>
-              )}
-              {canManage && canUpdate && (
-                <button className="btn-secondary min-h-[40px] sm:min-h-0" onClick={onOpenUpdate}>
-                  <ArrowUp size={14} strokeWidth={2} /> {t('server.actions.update')}
-                </button>
               )}
               {canDelete && (
                 <button
@@ -207,9 +189,9 @@ export default function ServerHeader({
           )}
         </div>
 
-        {/* Onglets */}
-        <nav ref={tabsRef} className="tabs tabs-scroll mt-4 -mb-px !border-b-0 max-w-full" role="tablist">
-          {tabs.map(({ id: tabId, Icon, labelKey }) => (
+        {/* Onglets (sur grand écran : menu latéral, voir ServerNav) */}
+        <nav ref={tabsRef} className="tabs tabs-scroll mt-4 -mb-px !border-b-0 max-w-full xl:!hidden" role="tablist">
+          {tabs.map(({ id: tabId, labelKey }) => (
             <button
               key={tabId}
               role="tab"
@@ -217,7 +199,6 @@ export default function ServerHeader({
               onClick={() => onTabChange(tabId)}
               className="tab"
             >
-              <Icon size={14} strokeWidth={1.75} className="hidden 2xl:block" />
               {t(tabId === 'mods' && isPluginLoader(server.loader_type) ? 'serverTypes.plugins.tab' : labelKey)}
             </button>
           ))}

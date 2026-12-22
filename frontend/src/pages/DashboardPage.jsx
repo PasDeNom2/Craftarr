@@ -1,26 +1,22 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import clsx from 'clsx';
-import { Plus, Play, Square, Copy, ChevronRight, Compass, Box, Loader2 } from 'lucide-react';
+import { Plus, Play, Square, Copy, RotateCcw, Compass, Box, Loader2, Search, AlertTriangle } from 'lucide-react';
 import { useAuthStore, useServerStore } from '../store';
 import { useI18n } from '../i18n';
-import { startServer, stopServer } from '../services/api';
+import { startServer, stopServer, restartServer } from '../services/api';
 import PageHeader, { Page } from '../components/layout/PageHeader';
 import ServerAvatar from '../components/ui/ServerAvatar';
 import StatusBadge from '../components/ui/StatusBadge';
 import VanillaModal from '../components/catalog/VanillaModal';
-import { statusColor } from '../components/ui/status';
+import Segmented from '../components/ui/Segmented';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import { InstallProgressLine } from '../components/servers/overview/InstallProgress';
+import { isInstalling, serverAddress } from '../utils/server';
 import { loaderLabel } from '../utils/loaders';
 import { formatRam } from '../utils/format';
 import { copyText } from '../utils/clipboard';
-
-const BUSY = new Set(['installing', 'updating']);
-
-function serverAddress(server) {
-  return server.join_address || `${window.location.hostname}${server.port === 25565 ? '' : `:${server.port}`}`;
-}
 
 /** Chiffre clé (ligne de résumé en haut de page). */
 function Stat({ label, value, color }) {
@@ -35,24 +31,42 @@ function Stat({ label, value, color }) {
   );
 }
 
-function ServerRow({ server }) {
+function Fact({ label, children }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[11.5px] text-fg-3">{label}</dt>
+      <dd className="text-[13px] text-fg mt-0.5 truncate tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+function ServerCard({ server }) {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const updateServer = useServerStore(s => s.updateServer);
   const [pending, setPending] = useState(false);
+  const [confirm, setConfirm] = useState(null); // action demandée alors que des joueurs sont connectés
 
   const canPower = server.my_perms?.includes('power') ?? true;
   const canStart = canPower && ['stopped', 'error'].includes(server.status) && server.container_id;
   const canStop = canPower && ['running', 'starting'].includes(server.status);
   const address = serverAddress(server);
+  const online = server.online_players || 0;
 
-  async function act(e, kind) {
-    e.stopPropagation();
+  const ACTIONS = {
+    start: { call: startServer, status: 'starting', message: 'server.started' },
+    stop: { call: stopServer, status: 'stopped', message: 'server.stoppedMsg' },
+    restart: { call: restartServer, status: 'starting', message: 'server.restarted' },
+  };
+
+  async function act(kind) {
+    setConfirm(null);
     setPending(true);
+    const { call, status, message } = ACTIONS[kind];
     try {
-      if (kind === 'start') { await startServer(server.id); updateServer(server.id, { status: 'starting' }); toast.success(t('server.started')); }
-      else { await stopServer(server.id); updateServer(server.id, { status: 'stopped' }); toast.success(t('server.stoppedMsg')); }
+      await call(server.id);
+      updateServer(server.id, { status });
+      toast.success(t(message));
       qc.invalidateQueries({ queryKey: ['server', server.id] });
     } catch (err) {
       toast.error(err.response?.data?.error || t('common.error'));
@@ -60,81 +74,100 @@ function ServerRow({ server }) {
       setPending(false);
     }
   }
+  const request = kind => (online > 0 ? setConfirm(kind) : act(kind));
 
-  async function copy(e) {
-    e.stopPropagation();
+  async function copy() {
     try { await copyText(address); toast.success(t('server.addressCopied', { address })); }
     catch { toast(address); }
   }
 
-  const version = [server.mc_version && `MC ${server.mc_version}`, server.loader_type && server.loader_type !== 'vanilla' && loaderLabel(server.loader_type)]
-    .filter(Boolean).join(' · ');
+  const loader = server.loader_type && server.loader_type !== 'vanilla' && loaderLabel(server.loader_type);
 
   return (
-    <div
-      role="link"
-      tabIndex={0}
-      onClick={() => navigate(`/servers/${server.id}`)}
-      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) navigate(`/servers/${server.id}`); }}
-      className="group grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_88px_120px] items-center gap-4 px-5 h-[68px] cursor-pointer row-hover border-b border-line last:border-b-0"
-    >
-      <div className="flex items-center gap-3 min-w-0">
-        <ServerAvatar server={server} size={36} showDot={false} />
-        <div className="min-w-0">
-          <p className="text-[14px] font-medium text-fg truncate">{server.name}</p>
+    <article className="card card-interactive !p-0 relative flex flex-col">
+      <div className="p-4 flex items-center gap-3">
+        <ServerAvatar server={server} size={42} showDot={false} />
+        <div className="min-w-0 flex-1">
+          {/* Le lien couvre toute la carte ; les boutons passent au-dessus */}
+          <h2 className="text-[14.5px] font-semibold text-fg truncate">
+            <Link to={`/servers/${server.id}`} className="after:absolute after:inset-0 after:rounded-xl">{server.name}</Link>
+          </h2>
           <p className="text-[12.5px] text-fg-3 truncate">{server.modpack_name}</p>
         </div>
+        <StatusBadge status={server.status} />
       </div>
 
-      <div className="hidden md:block"><StatusBadge status={server.status} /></div>
+      <div className="px-4 pb-4 flex-1">
+        {isInstalling(server) ? <InstallProgressLine server={server} />
+          : server.status === 'error' && server.install_error ? (
+            <p className="flex items-start gap-2 text-[12.5px] text-fg-2">
+              <AlertTriangle size={14} className="text-danger shrink-0 mt-0.5" />
+              <span className="line-clamp-3 break-words min-w-0">{server.install_error.message}</span>
+            </p>
+          ) : (
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-5">
+              <Fact label={t('console.players')}>{server.status === 'running' ? `${online} / ${server.max_players}` : '—'}</Fact>
+              <Fact label="Minecraft">{[server.mc_version, loader].filter(Boolean).join(' · ') || '—'}</Fact>
+              <Fact label="RAM">{formatRam(server.ram_mb)}</Fact>
+            </dl>
+          )}
+      </div>
 
-      <div className="hidden md:block min-w-0">
-        <button
-          onClick={copy}
-          className="inline-flex items-center gap-1.5 max-w-full font-mono text-[12.5px] text-fg-2 hover:text-fg transition-colors"
-          title={t('server.copyAddress')}
-        >
-          <span className="truncate">{address}</span>
-          <Copy size={12} strokeWidth={1.75} className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+      <div className="border-t border-line px-2.5 py-2 flex items-center gap-1.5 min-h-[50px]">
+        <button onClick={copy} className="relative z-10 inline-flex items-center gap-1.5 min-w-0 mr-auto px-1.5 h-8 font-mono text-[12px] text-fg-2 hover:text-fg transition-colors" title={t('server.copyAddress')} aria-label={`${t('server.copyAddress')} : ${address}`}>
+          <span className="truncate">{address}</span><Copy size={12} strokeWidth={1.75} className="shrink-0 text-fg-3" />
         </button>
-        <p className="text-[12px] text-fg-3 truncate">{version || '—'}</p>
+        {pending && <Loader2 size={15} className="animate-spin text-fg-3" />}
+        {canStop && (
+          <>
+            <button className="btn-ghost relative z-10 !h-8 !px-2" onClick={() => request('restart')} disabled={pending} title={t('server.actions.restart')} aria-label={`${t('server.actions.restart')} : ${server.name}`}>
+              <RotateCcw size={14} strokeWidth={1.75} />
+            </button>
+            <button className="btn-secondary relative z-10 !h-8 !px-2.5" onClick={() => request('stop')} disabled={pending}>
+              <Square size={11} strokeWidth={2} fill="currentColor" /> {t('server.actions.stop')}
+            </button>
+          </>
+        )}
+        {canStart && (
+          <button className="btn-secondary relative z-10 !h-8 !px-2.5" onClick={() => act('start')} disabled={pending}>
+            <Play size={12} strokeWidth={2} fill="currentColor" /> {t('server.actions.start')}
+          </button>
+        )}
       </div>
 
-      <p className="hidden md:block text-[13px] text-fg-2 tabular-nums">{formatRam(server.ram_mb)}</p>
-
-      <div className="flex items-center justify-end gap-1.5">
-        {/* Mobile : l'état sous forme de point */}
-        <span className="md:hidden w-2 h-2 rounded-full" style={{ background: statusColor(server.status) }} />
-        {BUSY.has(server.status) ? (
-          <Loader2 size={15} className="animate-spin text-fg-3" />
-        ) : canStop ? (
-          <button className="btn-secondary !h-8 !px-2.5" onClick={e => act(e, 'stop')} disabled={pending} title={t('server.actions.stop')} aria-label={t('server.actions.stop')}>
-            <Square size={12} strokeWidth={2} fill="currentColor" />
-            <span className="hidden lg:inline">{t('server.actions.stop')}</span>
-          </button>
-        ) : canStart ? (
-          <button className="btn-secondary !h-8 !px-2.5" onClick={e => act(e, 'start')} disabled={pending} title={t('server.actions.start')} aria-label={t('server.actions.start')}>
-            <Play size={12} strokeWidth={2} fill="currentColor" />
-            <span className="hidden lg:inline">{t('server.actions.start')}</span>
-          </button>
-        ) : null}
-        <ChevronRight size={16} className="text-fg-3 group-hover:text-fg transition-colors" />
-      </div>
-    </div>
+      <ConfirmDialog
+        open={!!confirm} onClose={() => setConfirm(null)} onConfirm={() => act(confirm)} tone="default"
+        title={t(confirm === 'restart' ? 'confirm.restartServerTitle' : 'confirm.stopServerTitle')}
+        message={t('confirm.playersOnlineDisconnect', { count: online })}
+        confirmLabel={t(confirm === 'restart' ? 'server.actions.restart' : 'server.actions.stop')}
+      />
+    </article>
   );
 }
+
+const STATUS_FILTERS = {
+  all: () => true,
+  online: s => ['running', 'starting'].includes(s.status),
+  offline: s => s.status === 'stopped',
+  attention: s => s.status === 'error' || isInstalling(s),
+};
 
 export default function DashboardPage() {
   const { t } = useI18n();
   const { servers, loaded } = useServerStore();
   const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const [vanillaOpen, setVanillaOpen] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
 
   const count = (pred) => servers.filter(pred).length;
   const running = count(s => s.status === 'running');
   const busy = count(s => ['starting', 'installing', 'updating'].includes(s.status));
   const errors = count(s => s.status === 'error');
   const totalRam = servers.filter(s => ['running', 'starting'].includes(s.status)).reduce((a, s) => a + (s.ram_mb || 0), 0);
+
+  const needle = search.trim().toLowerCase();
+  const shown = servers.filter(s => STATUS_FILTERS[filter](s) && (!needle || `${s.name} ${s.modpack_name}`.toLowerCase().includes(needle)));
 
   // Créer un serveur est réservé aux administrateurs
   const actions = isAdmin && (
@@ -153,7 +186,7 @@ export default function DashboardPage() {
       <PageHeader title={t('dashboard.title')} description={t('dashboard.subtitle')} actions={servers.length > 0 && actions} />
 
       {!loaded ? (
-        <div className="space-y-6"><div className="skeleton h-[88px]" /><div className="skeleton h-52" /></div>
+        <div className="space-y-6"><div className="skeleton h-[88px]" /><div className="grid md:grid-cols-2 gap-4"><div className="skeleton h-44" /><div className="skeleton h-44" /></div></div>
       ) : servers.length === 0 ? (
         <div className="card !p-0 flex flex-col items-center text-center py-16 px-6">
           <div className="w-12 h-12 rounded-xl border border-line-strong flex items-center justify-center mb-5">
@@ -171,21 +204,31 @@ export default function DashboardPage() {
             <Stat label={t('dashboard.busy')} value={busy} color={busy ? 'var(--warn)' : undefined} />
             {errors > 0
               ? <Stat label={t('dashboard.errors')} value={errors} color="var(--danger)" />
-              : <Stat label={t('dashboard.ramInUse')} value={formatRam(totalRam)} />}
+              : <Stat label={t('dashboard.ramInUse')} value={totalRam ? formatRam(totalRam) : '—'} />}
           </div>
 
-          <div className="card !p-0 overflow-hidden">
-            <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_88px_120px] gap-4 px-5 h-10 items-center border-b border-line text-[12px] text-fg-3 font-medium">
-              <span>{t('dashboard.colServer')}</span>
-              <span>{t('dashboard.colStatus')}</span>
-              <span>{t('dashboard.colAddress')}</span>
-              <span>RAM</span>
-              <span />
+          {servers.length > 1 && (
+            <div className="flex items-center gap-2 flex-wrap mb-4">
+              <Segmented
+                size="sm" value={filter} onChange={setFilter}
+                items={Object.keys(STATUS_FILTERS).map(id => ({ id, label: `${t(`srvDash.${id}`)} · ${count(STATUS_FILTERS[id])}` }))}
+              />
+              {servers.length > 4 && (
+                <div className="relative ml-auto w-full sm:w-60">
+                  <Search size={14} strokeWidth={1.75} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-3 pointer-events-none" />
+                  <input className="input pl-9" value={search} onChange={ev => setSearch(ev.target.value)} placeholder={t('srvDash.search')} aria-label={t('srvDash.search')} />
+                </div>
+              )}
             </div>
-            <div className={clsx('stagger-fast')}>
-              {servers.map(s => <ServerRow key={s.id} server={s} />)}
+          )}
+
+          {shown.length === 0 ? (
+            <p className="card text-center text-[13px] text-fg-3 !py-10">{t('srvDash.none')}</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+              {shown.map(s => <ServerCard key={s.id} server={s} />)}
             </div>
-          </div>
+          )}
         </>
       )}
 

@@ -1,10 +1,10 @@
-import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useI18n } from '../i18n';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getServer, startServer, stopServer, restartServer, deleteServer,
-  patchServer, installMods, reinstallServer, uploadServerIcon,
+  patchServer, installMods, uploadServerIcon,
 } from '../services/api';
 import { useServerStore, useIconStore, useMetricsStore, useAuthStore } from '../store';
 import Console from '../components/servers/Console';
@@ -18,12 +18,15 @@ import UpdateModal from '../components/servers/detail/UpdateModal';
 import WorldImportModal from '../components/servers/detail/WorldImportModal';
 import EditTab, { resizeTo64 } from '../components/servers/detail/EditTab';
 import ServerHeader from '../components/servers/detail/ServerHeader';
+import ServerNav from '../components/servers/detail/ServerNav';
+import Overview from '../components/servers/overview/Overview';
+import { serverAddress } from '../utils/server';
 import toast from 'react-hot-toast';
 import clsx from 'clsx';
 import { extraTabs } from '../extensions/registry';
 import {
   Terminal, Activity, HardDrive, FolderOpen, Settings as SettingsIcon,
-  Package, Users, Shield,
+  Package, Users, Shield, LayoutDashboard,
 } from 'lucide-react';
 import { copyText } from '../utils/clipboard';
 
@@ -33,6 +36,7 @@ const PlayersPanel = lazy(() => import('../components/servers/PlayersPanel'));
 
 // Stable English IDs — never change, only labelKey is translated
 const CORE_TABS = [
+  { id: 'overview',  Icon: LayoutDashboard, labelKey: 'srvOverview.tab',    order: 5 },
   { id: 'console',   Icon: Terminal,     labelKey: 'server.tabs.console',   order: 10 },
   { id: 'mods',      Icon: Package,      labelKey: 'server.tabs.mods', modded: true, order: 20 },
   { id: 'metrics',   Icon: Activity,     labelKey: 'server.tabs.metrics',   order: 30 },
@@ -46,6 +50,7 @@ const CORE_TABS = [
 const TABS = [...CORE_TABS, ...extraTabs].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
 
 const TAB_PERM = {
+  overview: 'view',
   console: 'view',
   mods: 'manage',
   metrics: 'view',
@@ -70,17 +75,14 @@ export default function ServerDetailPage() {
   const isAdmin = user?.role === 'admin';
   // Onglet dans l'adresse : conservé au rechargement, partageable
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') || 'console';
-  const setTab = (next) => setParams(next === 'console' ? {} : { tab: next }, { replace: true });
+  const tab = params.get('tab') || 'overview';
+  const setTab = (next) => setParams(next === 'overview' ? {} : { tab: next }, { replace: true });
   const [showUpdate, setShowUpdate] = useState(false);
   const [showWorldImport, setShowWorldImport] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteBackups, setDeleteBackups] = useState(false);
   const [confirmPower, setConfirmPower] = useState(null);
   const [confirmMods, setConfirmMods] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-  const scrollRef = useRef(null);
-  const sentinelRef = useRef(null);
   const { updateServer: patchStore, removeServer } = useServerStore();
   const bumpIcon = useIconStore(s => s.bumpIcon);
   const metrics = useMetricsStore(s => s.metrics[id]);
@@ -90,24 +92,6 @@ export default function ServerDetailPage() {
     queryFn: () => getServer(id),
     refetchInterval: (query) => TRANSIENT_STATUSES.includes(query.state.data?.status) ? 3000 : 10000,
   });
-
-  const hasServer = !isLoading && !isError && !!server;
-
-  useEffect(() => {
-    if (!hasServer) {
-      setScrolled(false);
-      return;
-    }
-    const root = scrollRef.current;
-    const sentinel = sentinelRef.current;
-    if (!root || !sentinel || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      ([entry]) => setScrolled(!entry.isIntersecting),
-      { root, threshold: 0 },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasServer, id]);
 
   // Statuts en direct : Layout.jsx met à jour le cache ['server', id]
 
@@ -150,12 +134,6 @@ export default function ServerDetailPage() {
     onError: (err) => toast.error(err.response?.data?.error || t('common.error')),
   });
 
-  const reinstallMut = useMutation({
-    mutationFn: () => reinstallServer(id),
-    onSuccess: () => { toast.success(t('server.reinstallLaunched')); qc.invalidateQueries({ queryKey: ['server', id] }); },
-    onError: (err) => toast.error(err.response?.data?.error || t('common.error')),
-  });
-
   if (isLoading) return (
     <div className="p-8 space-y-6 max-w-screen-xl mx-auto">
       <div className="flex items-center gap-5">
@@ -180,12 +158,12 @@ export default function ServerDetailPage() {
 
   const hasPerm = (perm) => isAdmin || (Array.isArray(server.my_perms) && server.my_perms.includes(perm));
   const visibleTabs = TABS.filter(tb => (!tb.show || tb.show(server)) && (!tb.modded || (server.loader_type || 'vanilla') !== 'vanilla') && hasPerm(tb.perm || TAB_PERM[tb.id] || 'manage'));
-  const effectiveTab = visibleTabs.some(tb => tb.id === tab) ? tab : (visibleTabs[0]?.id || 'console');
+  const effectiveTab = visibleTabs.some(tb => tb.id === tab) ? tab : (visibleTabs[0]?.id || 'overview');
   const activeExtra = extraTabs.find(x => x.id === effectiveTab);
   const canConsole = hasPerm('console');
 
   const isBusy = startMut.isPending || stopMut.isPending || restartMut.isPending;
-  const address = server.join_address || `${window.location.hostname}${server.port === 25565 ? '' : `:${server.port}`}`;
+  const address = serverAddress(server);
 
   function getOnlinePlayersCount() {
     if (metrics?.players?.online != null) return metrics.players.online;
@@ -235,26 +213,22 @@ export default function ServerDetailPage() {
     } catch { toast.error(t('common.error')); }
   }
 
-  return (
-    <div ref={scrollRef} className="h-full flex flex-col overflow-y-auto overflow-x-hidden">
-      <div className="relative shrink-0">
-        <div ref={sentinelRef} className="absolute top-0 left-0 right-0 h-px pointer-events-none" aria-hidden="true" />
-      </div>
+  const fullHeight = effectiveTab === 'console' || effectiveTab === 'files' || !!activeExtra?.fullHeight;
 
+  // Petit écran : toute la page défile. Grand écran : l'en-tête et le menu restent, le contenu défile.
+  return (
+    <div className="h-full flex flex-col overflow-y-auto overflow-x-hidden xl:overflow-hidden">
       <ServerHeader
         server={server}
         tabs={visibleTabs}
         activeTab={effectiveTab}
         onTabChange={setTab}
-        scrolled={scrolled}
         address={address}
         startMut={startMut}
         stopMut={stopMut}
         restartMut={restartMut}
-        reinstallMut={reinstallMut}
         deleteMut={deleteMut}
         onRequestPowerAction={requestPowerAction}
-        onOpenUpdate={() => setShowUpdate(true)}
         onOpenDelete={() => setConfirmDelete(true)}
         onCopyAddress={copyAddress}
         onIconChange={onHeaderIcon}
@@ -264,31 +238,37 @@ export default function ServerDetailPage() {
         canDelete={isAdmin}
       />
 
-      {/* ── Contenu : chaque onglet est isolé (un onglet qui plante n'emporte pas la page) ── */}
-      <div className={clsx(effectiveTab === 'console' || effectiveTab === 'files' || activeExtra?.fullHeight ? 'flex-1 min-h-0 p-4 lg:p-5' : 'px-4 sm:px-6 lg:px-8 py-6')}>
-        {hasPerm('view') && (
-          <div className={clsx('h-full', effectiveTab !== 'console' && 'hidden', !canConsole && '[&_form]:hidden')}>
-            <ErrorBoundary resetKey="console"><Console server={server} /></ErrorBoundary>
-          </div>
-        )}
-        {effectiveTab !== 'console' && (
-          <ErrorBoundary resetKey={effectiveTab}>
-            <Suspense fallback={<div className="skeleton h-72 max-w-6xl" />}>
-            <div key={effectiveTab} className={clsx('tab-in', effectiveTab === 'files' ? 'h-full' : 'max-w-6xl')}>
-              {effectiveTab === 'metrics' && <MetricsPanel server={server} />}
-              {effectiveTab === 'mods' && <ModsPanel server={server} />}
-              {effectiveTab === 'backups' && <BackupList server={server} />}
-              {effectiveTab === 'files' && <FileExplorer server={server} />}
-              {effectiveTab === 'players' && <PlayersPanel server={server} />}
-              {effectiveTab === 'whitelist' && <WhitelistPanel server={server} />}
-              {activeExtra && <activeExtra.Component server={server} />}
-              {effectiveTab === 'settings' && (
-                <EditTab server={server} onInstallMods={() => setConfirmMods(true)} onWorldImport={() => setShowWorldImport(true)} />
-              )}
+      <div className={clsx('flex flex-col xl:flex-row xl:flex-1 xl:min-h-0', fullHeight && 'flex-1 min-h-[460px]')}>
+        <ServerNav server={server} tabs={visibleTabs} activeTab={effectiveTab} onTabChange={setTab} />
+        {/* Chaque onglet est isolé : un onglet qui plante n'emporte pas la page */}
+        <div className={clsx('min-w-0 flex-1 xl:overflow-y-auto', fullHeight ? 'min-h-0 p-4 lg:p-5' : 'px-4 sm:px-6 lg:px-8 py-6')}>
+          {hasPerm('view') && (
+            <div className={clsx('h-full', effectiveTab !== 'console' && 'hidden', !canConsole && '[&_form]:hidden')}>
+              <ErrorBoundary resetKey="console"><Console server={server} /></ErrorBoundary>
             </div>
-            </Suspense>
-          </ErrorBoundary>
-        )}
+          )}
+          {effectiveTab !== 'console' && (
+            <ErrorBoundary resetKey={effectiveTab}>
+              <Suspense fallback={<div className="skeleton h-72 max-w-6xl" />}>
+                <div key={effectiveTab} className={clsx('tab-in', effectiveTab === 'files' ? 'h-full' : 'max-w-6xl')}>
+                  {effectiveTab === 'overview' && (
+                    <Overview server={server} hasPerm={hasPerm} onOpenTab={setTab} onOpenUpdate={() => setShowUpdate(true)} />
+                  )}
+                  {effectiveTab === 'metrics' && <MetricsPanel server={server} />}
+                  {effectiveTab === 'mods' && <ModsPanel server={server} />}
+                  {effectiveTab === 'backups' && <BackupList server={server} />}
+                  {effectiveTab === 'files' && <FileExplorer server={server} />}
+                  {effectiveTab === 'players' && <PlayersPanel server={server} />}
+                  {effectiveTab === 'whitelist' && <WhitelistPanel server={server} />}
+                  {activeExtra && <activeExtra.Component server={server} />}
+                  {effectiveTab === 'settings' && (
+                    <EditTab server={server} onInstallMods={() => setConfirmMods(true)} onWorldImport={() => setShowWorldImport(true)} />
+                  )}
+                </div>
+              </Suspense>
+            </ErrorBoundary>
+          )}
+        </div>
       </div>
 
       {showUpdate && <UpdateModal server={server} onClose={() => setShowUpdate(false)} />}

@@ -1,5 +1,5 @@
 const express = require('express');
-const { aggregateSearch, getModpackDetail, getModpackVersions, getSourceApiKey } = require('../services/sourceAggregator');
+const { searchCatalog, getModpackDetail, getModpackVersions, getSourceApiKey } = require('../services/sourceAggregator');
 const { getDb } = require('../config/database');
 const authMiddleware = require('../middleware/auth');
 
@@ -14,17 +14,17 @@ const router = express.Router();
 router.get('/', authMiddleware, async (req, res, next) => {
   try {
     const { query = '', mcVersion, loader, category, source, limit = 20, offset = 0 } = req.query;
-    const results = await aggregateSearch({
-      query,
+    const { data, hasMore, sources } = await searchCatalog({
+      query: String(query).trim().slice(0, 200),
       mcVersion,
       loader,
       category,
       source: source || undefined,
-      pageSize: Number(limit),
-      index: Number(offset),
-      limit: Number(limit),
+      pageSize: Math.min(50, Math.max(1, Number(limit) || 20)),
+      limit: Math.min(50, Math.max(1, Number(limit) || 20)),
+      index: Math.max(0, Number(offset) || 0),
     });
-    res.json({ data: results, total: results.length });
+    res.json({ data, total: data.length, hasMore, sources });
   } catch (err) {
     next(err);
   }

@@ -1,0 +1,110 @@
+{
+  "srvInstall": {
+    "installing": "Installation de {name}",
+    "updating": "Mise à jour de {name}",
+    "starting": "Démarrage de l'installation…",
+    "waiting": "Votre réponse est attendue",
+    "progress": "Avancement",
+    "files": "{done} / {total} fichiers",
+    "failed": "{count} en échec",
+    "current": "En cours de téléchargement",
+    "phase": {
+      "prepare": "Préparation",
+      "pack": "Modpack",
+      "mods": "Mods",
+      "java": "Java",
+      "start": "Démarrage"
+    },
+    "installFailed": "L'installation a échoué",
+    "updateFailed": "La mise à jour a échoué",
+    "updateFailedToast": "Mise à jour de {name} échouée : {error}",
+    "missingFiles": "{count} fichier(s) du modpack n'ont pas pu être téléchargés. Le reste est conservé.",
+    "openPage": "Télécharger",
+    "manualHint": "Vous pouvez télécharger ces fichiers vous-même et les déposer dans le dossier mods (onglet Fichiers), puis reprendre l'installation.",
+    "resume": "Reprendre l'installation",
+    "skip": "Continuer sans ces fichiers",
+    "reset": "Repartir de zéro",
+    "resetConfirm": "Tout ce qui a déjà été téléchargé pour ce serveur sera effacé, puis l'installation recommencera.",
+    "skipConfirm": "{count} fichier(s) ne seront pas installés. Le serveur peut refuser de démarrer si d'autres mods en ont besoin."
+  },
+  "packCheck": {
+    "title": "Vérification du modpack",
+    "never": "Modpack non vérifié",
+    "neverHint": "Comparez les mods installés à ceux prévus par le modpack.",
+    "complete": "Modpack complet",
+    "problems": "{count} fichier(s) à récupérer",
+    "checking": "Vérification en cours…",
+    "repairing": "Téléchargement des fichiers manquants…",
+    "reading": "Lecture du contenu du modpack…",
+    "present": "{ok} / {total} fichiers en place",
+    "checkedAt": "vérifié le {date}",
+    "stale": "les mods ont changé depuis la dernière vérification",
+    "start": "Vérifier",
+    "again": "Revérifier",
+    "download": "Télécharger les manquants ({count})",
+    "show": "Voir le détail",
+    "hide": "Masquer le détail",
+    "restore": "Remettre ce fichier",
+    "page": "Page du mod",
+    "replacedBy": "Remplacé par {file}",
+    "result": "{count} fichier(s) remis en place.",
+    "restart": "Redémarrez le serveur pour les charger.",
+    "manual": "{count} introuvable(s) : ouvrez la page du mod, téléchargez le fichier, puis déposez-le dans l'onglet Mods.",
+    "extra": "{count} mod(s) ajouté(s) en plus du modpack :",
+    "status": {
+      "missing": "Manquants",
+      "corrupted": "Abîmés",
+      "replaced": "Autre version",
+      "disabled": "Désactivés",
+      "removed": "Retirés",
+      "client": "Client uniquement",
+      "ok": "En place"
+    },
+    "help": {
+      "missing": "Prévus par le modpack, mais absents du serveur.",
+      "corrupted": "Le contenu diffère du fichier d'origine (téléchargement incomplet ou fichier modifié). L'ancien fichier ira dans la corbeille.",
+      "replaced": "Une autre version de ces mods est installée : rien à faire.",
+      "disabled": "Désactivés dans l'onglet Mods.",
+      "removed": "Mis à la corbeille depuis l'onglet Mods.",
+      "client": "Affichage, sons, shaders : inutiles sur un serveur, donc non installés.",
+      "ok": "Présents et identiques à ceux du modpack."
+    }
+  },
+  "srvOverview": {
+    "tab": "Aperçu",
+    "version": "Version",
+    "loader": "Chargeur",
+    "ram": "RAM allouée",
+    "port": "Port",
+    "server": "Serveur",
+    "open": "Ouvrir",
+    "all": "Voir tout",
+    "sent": "Commande envoyée",
+    "nav": {
+      "live": "En direct",
+      "community": "Joueurs",
+      "manage": "Gérer"
+    }
+  },
+  "srvDash": {
+    "all": "Tous",
+    "online": "En ligne",
+    "offline": "Arrêtés",
+    "attention": "À surveiller",
+    "search": "Rechercher un serveur",
+    "none": "Aucun serveur ne correspond."
+  },
+  "catalogState": {
+    "noneFor": "Aucun modpack trouvé pour « {query} »",
+    "sourcesDown": "Les modpacks n'ont pas pu être chargés",
+    "searchHint": "Vérifiez l'orthographe, essayez un seul mot, ou collez le lien de la page CurseForge ou Modrinth du modpack.",
+    "filtersHint": "Vos filtres sont peut-être trop restrictifs.",
+    "no_key": "{source} : aucune clé API enregistrée, ses modpacks ne sont pas affichés.",
+    "bad_key": "{source} : clé API refusée. Vérifiez-la dans les paramètres.",
+    "rate_limit": "{source} : trop de demandes, réessayez dans une minute.",
+    "unreachable": "{source} ne répond pas pour le moment.",
+    "openSettings": "Ouvrir les paramètres",
+    "clearFilters": "Retirer les filtres ({count})",
+    "clearSearch": "Effacer la recherche"
+  }
+}

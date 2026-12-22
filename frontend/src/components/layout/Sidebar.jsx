@@ -10,6 +10,7 @@ import ServerAvatar from '../ui/ServerAvatar';
 import LanguageSwitcher from '../ui/LanguageSwitcher';
 import { LogoMark } from '../ui/Logo';
 import { resetSocket } from '../../hooks/useSocket';
+import { isInstalling } from '../../utils/server';
 import { useUpdateDialog, useUpdateStatus } from '../../hooks/useUpdate';
 
 const COLLAPSE_KEY = 'craftarr_sidebar_collapsed';
@@ -136,6 +137,7 @@ export default function Sidebar() {
               >
                 <ServerAvatar server={server} size={collapsed ? 22 : 20} showDot />
                 {!collapsed && <span className="truncate flex-1">{server.name}</span>}
+                {!collapsed && isInstalling(server) && <span className="text-[11px] text-fg-3 tabular-nums shrink-0">{server.install?.percent ?? 0} %</span>}
               </NavLink>
             ))}
           </div>

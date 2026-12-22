@@ -59,7 +59,7 @@ async function downloadOnce(url, dest, onProgress, expected) {
         stall = setTimeout(() => res.data.destroy(new Error('téléchargement bloqué (aucune donnée depuis 60 s)')), DOWNLOAD_STALL_MS);
         downloaded += chunk.length;
         if (hash) hash.update(chunk);
-        if (total > 0 && onProgress) onProgress(Math.round((downloaded / total) * 100));
+        if (total > 0 && onProgress) onProgress(Math.round((downloaded / total) * 100), downloaded, total);
       });
       res.data.on('end', () => clearTimeout(stall));
       res.data.on('error', err => { clearTimeout(stall); writer.destroy(); reject(err); });
@@ -80,6 +80,14 @@ async function downloadOnce(url, dest, onProgress, expected) {
   }
 }
 
+/** Exécute fn sur chaque élément, `limit` à la fois : un gros fichier ne bloque plus tout son lot. */
+async function runPool(items, limit, fn) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
 /** Joint un chemin d'archive à baseDir en refusant toute sortie du dossier (zip-slip). */
 function safeJoin(baseDir, relative) {
   const dest = path.resolve(baseDir, relative);
@@ -90,4 +98,4 @@ function safeJoin(baseDir, relative) {
   return dest;
 }
 
-module.exports = { downloadFile, downloadAny, safeJoin };
+module.exports = { downloadFile, downloadAny, safeJoin, runPool };

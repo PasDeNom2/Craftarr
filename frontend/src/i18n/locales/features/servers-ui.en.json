@@ -1,0 +1,110 @@
+{
+  "srvInstall": {
+    "installing": "Installing {name}",
+    "updating": "Updating {name}",
+    "starting": "Starting the installation…",
+    "waiting": "Waiting for your answer",
+    "progress": "Progress",
+    "files": "{done} / {total} files",
+    "failed": "{count} failed",
+    "current": "Downloading now",
+    "phase": {
+      "prepare": "Preparation",
+      "pack": "Modpack",
+      "mods": "Mods",
+      "java": "Java",
+      "start": "Start"
+    },
+    "installFailed": "The installation failed",
+    "updateFailed": "The update failed",
+    "updateFailedToast": "Updating {name} failed: {error}",
+    "missingFiles": "{count} modpack file(s) could not be downloaded. The rest is kept.",
+    "openPage": "Download",
+    "manualHint": "You can download these files yourself, drop them in the mods folder (Files tab), then resume the installation.",
+    "resume": "Resume installation",
+    "skip": "Continue without these files",
+    "reset": "Start over",
+    "resetConfirm": "Everything already downloaded for this server will be deleted, then the installation will start again.",
+    "skipConfirm": "{count} file(s) will not be installed. The server may refuse to start if other mods need them."
+  },
+  "packCheck": {
+    "title": "Modpack check",
+    "never": "Modpack not checked",
+    "neverHint": "Compare the installed mods with the ones the modpack expects.",
+    "complete": "Modpack complete",
+    "problems": "{count} file(s) to recover",
+    "checking": "Checking…",
+    "repairing": "Downloading missing files…",
+    "reading": "Reading the modpack contents…",
+    "present": "{ok} / {total} files in place",
+    "checkedAt": "checked {date}",
+    "stale": "mods have changed since the last check",
+    "start": "Check",
+    "again": "Check again",
+    "download": "Download missing files ({count})",
+    "show": "Show details",
+    "hide": "Hide details",
+    "restore": "Restore this file",
+    "page": "Mod page",
+    "replacedBy": "Replaced by {file}",
+    "result": "{count} file(s) restored.",
+    "restart": "Restart the server to load them.",
+    "manual": "{count} not found: open the mod page, download the file, then drop it in the Mods tab.",
+    "extra": "{count} mod(s) added on top of the modpack:",
+    "status": {
+      "missing": "Missing",
+      "corrupted": "Damaged",
+      "replaced": "Other version",
+      "disabled": "Disabled",
+      "removed": "Removed",
+      "client": "Client only",
+      "ok": "In place"
+    },
+    "help": {
+      "missing": "Expected by the modpack but absent from the server.",
+      "corrupted": "The content differs from the original file (incomplete download or edited file). The old file will go to the trash.",
+      "replaced": "Another version of these mods is installed: nothing to do.",
+      "disabled": "Disabled in the Mods tab.",
+      "removed": "Moved to the trash from the Mods tab.",
+      "client": "Display, sounds, shaders: useless on a server, so not installed.",
+      "ok": "Present and identical to the modpack files."
+    }
+  },
+  "srvOverview": {
+    "tab": "Overview",
+    "version": "Version",
+    "loader": "Loader",
+    "ram": "Allocated RAM",
+    "port": "Port",
+    "server": "Server",
+    "open": "Open",
+    "all": "View all",
+    "sent": "Command sent",
+    "nav": {
+      "live": "Live",
+      "community": "Players",
+      "manage": "Manage"
+    }
+  },
+  "srvDash": {
+    "all": "All",
+    "online": "Online",
+    "offline": "Stopped",
+    "attention": "Needs attention",
+    "search": "Search servers",
+    "none": "No matching server."
+  },
+  "catalogState": {
+    "noneFor": "No modpack found for “{query}”",
+    "sourcesDown": "Modpacks could not be loaded",
+    "searchHint": "Check the spelling, try a single word, or paste the link to the modpack's CurseForge or Modrinth page.",
+    "filtersHint": "Your filters may be too narrow.",
+    "no_key": "{source}: no API key saved, its modpacks are not shown.",
+    "bad_key": "{source}: API key rejected. Check it in the settings.",
+    "rate_limit": "{source}: too many requests, try again in a minute.",
+    "unreachable": "{source} is not responding right now.",
+    "openSettings": "Open settings",
+    "clearFilters": "Remove filters ({count})",
+    "clearSearch": "Clear search"
+  }
+}

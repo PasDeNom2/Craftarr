@@ -8,10 +8,11 @@ const curseforge = require('../curseforge');
 const cfExcludes = require('../cfExcludes');
 const { readModInfo, unmetRequirements, listJars } = require('../modJar');
 const { isMcVersion, mcVersionFromNeoForge, loaderVersionFromSetupConfig } = require('../mcVersion');
-const { emit, progress } = require('./progress');
-const { downloadAny, safeJoin } = require('./download');
+const { emit, progress, tracker } = require('./progress');
+const { downloadAny, safeJoin, runPool } = require('./download');
+const { downloadPackFile, matches } = require('./packFile');
 const { extractAll } = require('../zipStream');
-const { packLoader, reportModProblems, writePackMeta, formatFailures, extractMcVer, detectLoader } = require('./utils');
+const { packLoader, reportModProblems, writePackMeta, formatFailures, missingFilesError, extractMcVer, detectLoader } = require('./utils');
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
 
@@ -119,7 +120,9 @@ async function installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVe
   // Pas de server pack : demander confirmation avant d'installer depuis le pack client
   if (!serverPackFile) {
     progress(server.id, 'warn', 'Aucun server pack disponible pour cette version', 22);
-    await waitClientPackConfirmation(server, clientFile);
+    // Reprise, mise à jour : la réponse a déjà été donnée. La redemander laissait le serveur éteint
+    // jusqu'à 30 min pendant une mise à jour automatique.
+    if (!server._install?.confirmed) await waitClientPackConfirmation(server, clientFile);
     progress(server.id, 'info', 'Installation avec le pack client confirmée', 24);
   }
 
@@ -128,8 +131,8 @@ async function installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVe
   if (serverPackFile) {
     console.log(`[Installer] SERVER PACK : ${serverPackFile.displayName || serverPackFile.id}`);
     progress(server.id, 'download', 'Téléchargement du server pack', 25);
-    await downloadAny(curseforge.fileUrls(serverPackFile), zipPath, pct =>
-      progress(server.id, 'download', `Server pack : ${pct}%`, 25 + Math.floor(pct * 0.1)));
+    await downloadAny(curseforge.fileUrls(serverPackFile), zipPath, (pct, bytes, totalBytes) =>
+      progress(server.id, 'download', `Server pack : ${pct}%`, 25 + Math.floor(pct * 0.1), { bytes, totalBytes }));
 
     progress(server.id, 'extract', 'Extraction du server pack', 40);
     // En flux : l'extraction en mémoire figeait l'interface et échouait au-delà de 2 Go
@@ -165,8 +168,8 @@ async function installCurseForgeModpack(server, serverDir, modsDir, apiKey, mcVe
   }
 
   progress(server.id, 'download', 'Téléchargement du pack client', 46);
-  await downloadAny(curseforge.fileUrls(clientFile), zipPath, pct =>
-    progress(server.id, 'download', `Pack client : ${pct}%`, 46 + Math.floor(pct * 0.04)));
+  await downloadAny(curseforge.fileUrls(clientFile), zipPath, (pct, bytes, totalBytes) =>
+    progress(server.id, 'download', `Pack client : ${pct}%`, 46 + Math.floor(pct * 0.04), { bytes, totalBytes }));
   progress(server.id, 'parse', 'Lecture du manifest', 50);
   await downloadModsFromClientPack(server, zipPath, serverDir, modsDir, apiKey);
   reportModProblems(server, serverDir);
@@ -281,40 +284,51 @@ async function downloadModsFromClientPack(server, zipPath, serverDir, modsDir, a
   fs.rmSync(holdDir, { recursive: true, force: true });
   fs.mkdirSync(holdDir, { recursive: true });
 
-  let done = 0;
   let excluded = 0;
   const failures = [];
-  const CONCURRENCY = 6;
+  const track = tracker(server.id, { total: modFiles.length, base: 52, span: 26 });
 
-  for (let i = 0; i < modFiles.length; i += CONCURRENCY) {
-    const batch = modFiles.slice(i, i + CONCURRENCY);
-    await Promise.all(batch.map(async (file) => {
-      if (!file.fileName) { failures.push(`fileID ${file.id}`); return; }
-      const project = projects.get(String(file.modId));
-      const reason = clientOnlyReason(file, project?.slug, rules, ignoredProjectIds);
-      if (reason) excluded++;
+  await runPool(modFiles, 6, async (file) => {
+    const name = file.fileName || `fileID ${file.id}`;
+    const project = projects.get(String(file.modId));
+    const reason = clientOnlyReason(file, project?.slug, rules, ignoredProjectIds, project?.classId);
+    track.start(name);
+    if (reason) excluded++;
+    // Packs de ressources et shaders : aucun intérêt sur le serveur, même mis de côté
+    if (reason && !/\.jar$/i.test(name)) { track.end(name); return; }
+    if (!file.fileName) { failures.push({ name, reason: 'introuvable' }); track.end(name, false); return; }
 
-      const dest = safeJoin(reason ? holdDir : modsDir, file.fileName);
-      if (fs.existsSync(dest)) { done++; return; }
-      const sha1 = (file.hashes || []).find(h => h.algo === 1)?.value;
-      try {
-        await downloadAny(curseforge.fileUrls(file), dest, null, sha1 ? { sha1 } : {});
-        done++;
-      } catch (err) {
-        console.warn(`[Installer] ${err.message}`);
-        if (reason) return; // un mod client-only introuvable n'empêche pas le serveur de démarrer
-        const blocked = project && !project.allowModDistribution;
-        failures.push(blocked ? `${file.fileName} (distribution tierce interdite par l'auteur)` : file.fileName);
+    const dest = safeJoin(reason ? holdDir : modsDir, file.fileName);
+    const spec = {
+      urls: curseforge.fileUrls(file),
+      sha1: (file.hashes || []).find(h => h.algo === 1)?.value,
+      size: file.fileLength,
+    };
+    try {
+      if (!(fs.existsSync(dest) && await matches(dest, spec))) {
+        await downloadPackFile(spec, dest, (pct, received) => track.bytes(name, received));
       }
-    }));
-    const pct = Math.min(100, Math.round((i + CONCURRENCY) / modFiles.length * 100));
-    progress(server.id, 'mods', `Mods : ${done}/${totalMods} téléchargés`, 52 + Math.floor(pct * 0.26));
-  }
+      track.end(name, true, file.fileLength);
+    } catch (err) {
+      console.warn(`[Installer] ${err.message}`);
+      // Un mod client-only introuvable n'empêche pas le serveur de démarrer ; un fichier déposé à la
+      // main (autre édition du même mod) est gardé tel quel
+      if (reason || fs.existsSync(dest)) { track.end(name); return; }
+      const blocked = project && !project.allowModDistribution;
+      failures.push({
+        name,
+        title: project?.name || null,
+        url: project?.websiteUrl ? `${project.websiteUrl}/files/${file.id}` : null,
+        reason: blocked ? 'distribution tierce interdite par l\'auteur' : 'téléchargement impossible',
+      });
+      track.end(name, false);
+    }
+  });
 
   if (failures.length) {
     // Mieux vaut échouer clairement que démarrer un serveur qui crashera en boucle (mods manquants)
-    throw new Error(`${failures.length} mod(s) n'ont pas pu être téléchargés : ${formatFailures(failures)}. `
-      + 'Relancez l\'installation, ou téléchargez-les depuis CurseForge et déposez-les dans mods/.');
+    if (!server._install?.skipMissing) throw missingFilesError(failures);
+    progress(server.id, 'warn', `${failures.length} mod(s) manquant(s) ignoré(s) à votre demande : ${formatFailures(failures.map(f => f.name))}`, 78);
   }
 
   const restored = restoreRequiredClientMods(modsDir, holdDir);
@@ -334,7 +348,9 @@ async function downloadModsFromClientPack(server, zipPath, serverDir, modsDir, a
  * Pourquoi un mod CurseForge ne doit pas aller sur le serveur, ou null s'il doit y aller.
  * Ordre : exceptions du pack > server-setup-config.yaml > liste communautaire > tag CurseForge.
  */
-function clientOnlyReason(file, slug, rules, ignoredProjectIds) {
+function clientOnlyReason(file, slug, rules, ignoredProjectIds, classId = null) {
+  if (classId === 12) return 'pack de ressources';
+  if (classId === 6552) return 'shader';
   if (slug && rules.forceIncludes.has(slug)) return null;
   if (file.modId && ignoredProjectIds.has(String(file.modId))) return 'server-setup-config.yaml';
   if (slug && rules.excludes.has(slug)) return 'liste client-only';
@@ -423,6 +439,9 @@ module.exports = {
   installCurseForgeModpack,
   hoistNestedServerPack,
   downloadModsFromClientPack,
+  resolveCurseForgeFiles,
+  fetchModFilesBulk,
+  readIgnoredProjects,
   clientOnlyReason,
   restoreRequiredClientMods,
 };

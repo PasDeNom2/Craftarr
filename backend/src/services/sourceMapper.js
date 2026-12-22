@@ -64,7 +64,7 @@ async function fetchCustomSource(source, searchQuery = '') {
     return (items || []).map(item => ({ ...mapItem(item, mapping), source: source.id }));
   } catch (err) {
     console.error(`[SourceMapper] Erreur source ${source.name}:`, err.message);
-    return [];
+    throw err; // l'appelant l'affiche : une source en panne ressemblait à une recherche sans résultat
   }
 }
 

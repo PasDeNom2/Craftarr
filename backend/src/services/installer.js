@@ -6,7 +6,7 @@ const { getSourceApiKey, getCurseForgeKey } = require('./sourceAggregator');
 const serverLock = require('./serverLock');
 const { startLogStream } = require('../websocket/logs');
 const { requiredJava, loaderVersionFromSetupConfig } = require('./mcVersion');
-const { setIo, getIo, emit, progress, pullProgress } = require('./installer/progress');
+const { setIo, getIo, emit, progress, pullProgress, clear } = require('./installer/progress');
 const { downloadFile, downloadAny, safeJoin } = require('./installer/download');
 const { ramAdvice, cleanForReinstall } = require('./installer/utils');
 const {
@@ -48,10 +48,13 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
 
   // Pull image si absente (silencieux si déjà présente)
   progress(server.id, 'thin_setup', `Vérification image ${jdkImage}...`, 31);
+  // Avancement réel : ServerStarter ne donne pas de pourcentage, on compte les mods déjà arrivés
+  const modsPath = path.join(serverDir, 'mods');
+  const countJars = () => { try { return fs.readdirSync(modsPath).filter(f => f.endsWith('.jar')).length; } catch { return 0; } };
   await new Promise((res) => {
     docker.pull(jdkImage, (err, stream) => {
       if (err || !stream) return res();
-      docker.modem.followProgress(stream, () => res(), pullProgress(server.id, 'thin_setup', 'Pull JDK', 32));
+      docker.modem.followProgress(stream, () => res(), pullProgress(server.id, 'thin_setup', 'Image Java', 32, 2));
     });
   });
 
@@ -104,9 +107,14 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
   });
 
   await container.start();
+  const counter = setInterval(() => {
+    const n = countJars();
+    if (n && !done) progress(server.id, 'thin_setup', `ServerStarter : ${n} mods téléchargés`, Math.min(70, 34 + Math.floor(n / 8)), { done: n });
+  }, 2000);
 
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
+      clearInterval(counter);
       setupContainer.stop({ t: 5 }).catch(() => {});
       reject(new Error('Timeout: setup ServerStarter > 30 min'));
     }, 30 * 60 * 1000);
@@ -119,6 +127,7 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
         return;
       }
       clearTimeout(timeout);
+      clearInterval(counter);
       resolve();
     });
     waitForExit();
@@ -139,10 +148,22 @@ async function runThinPackSetup(server, serverDir, thinScriptDataPath) {
   progress(server.id, 'thin_setup_done', `Installation ServerStarter terminée — loader + ${jarCount} mods prêts`, 75);
 }
 
-async function installServer(server) {
+/** Garde en base la raison d'un échec (message, fichiers manquants), ou l'efface (err absent). */
+function saveInstallError(serverId, err = null, kind = 'install') {
+  getDb().prepare('UPDATE servers SET install_error = ? WHERE id = ?').run(err ? JSON.stringify({
+    kind, message: String(err.message || err).slice(0, 4000), failures: (err.failures || []).slice(0, 200), at: new Date().toISOString(),
+  }) : null, serverId);
+}
+
+/**
+ * Installe un serveur. options :
+ *   confirmed   : ne pas redemander l'accord pour un pack sans server pack,
+ *   skipMissing : continuer sans les fichiers introuvables.
+ */
+async function installServer(server, options = {}) {
   const release = serverLock.acquire(server.id, 'installation');
   try {
-    return await doInstallServer(server);
+    return await doInstallServer({ ...server, _install: options });
   } finally {
     release();
   }
@@ -158,6 +179,8 @@ async function doInstallServer(server) {
   fs.mkdirSync(modsDir, { recursive: true });
 
   try {
+    clear(server.id);
+    saveInstallError(server.id);
     progress(server.id, 'prepare', 'Préparation du répertoire serveur', 5);
 
     const { mcVersion, loaderType, apiKey } = await resolveModpackMeta(server);
@@ -203,7 +226,7 @@ async function doInstallServer(server) {
 
     progress(server.id, 'container', 'Téléchargement de l\'image Java (première fois uniquement)...', 82);
     const { containerId, containerName } = await dockerService.createServerContainer(updatedServer,
-      pullProgress(server.id, 'container', 'Image Java', 82));
+      pullProgress(server.id, 'container', 'Image Java', 82, 9));
 
     progress(server.id, 'start', 'Démarrage du serveur Minecraft', 92);
     await dockerService.startContainer(containerId, updatedServer);
@@ -216,11 +239,21 @@ async function doInstallServer(server) {
     // Flux de logs standard (statut running sur "Done", joueurs, diagnostics) — le même que pour un start normal
     const io = getIo();
     if (io) startLogStream(io, server.id);
+    verifyPack(server.id);
   } catch (err) {
     db.prepare('UPDATE servers SET status = ? WHERE id = ?').run('error', server.id);
-    emit(server.id, 'install:error', { message: err.message });
+    saveInstallError(server.id, err);
+    emit(server.id, 'install:error', { message: err.message, failures: err.failures || [] });
     throw err;
   }
+}
+
+/** Contrôle en arrière-plan que tout le contenu du pack est là (rapport dans la page du serveur). */
+function verifyPack(serverId) {
+  const packCheck = require('./packCheck');
+  const fresh = getDb().prepare('SELECT * FROM servers WHERE id = ?').get(serverId);
+  if (!fresh || !packCheck.isSupported(fresh)) return;
+  try { packCheck.check(fresh); } catch { /* déjà en cours */ }
 }
 
 async function installGenericModpack(server, serverDir) {
@@ -254,7 +287,7 @@ async function doInstallModsOnly(server, serverDir, modsDir) {
   if (!apiKey && server.modpack_source === 'curseforge') throw new Error('Clé API manquante pour ' + server.modpack_source);
 
   if (server.modpack_source === 'curseforge') {
-    await installCurseForgeModpack(server, serverDir, modsDir, apiKey, server.mc_version, runThinPackSetup);
+    await installCurseForgeModpack({ ...server, _install: { confirmed: true } }, serverDir, modsDir, apiKey, server.mc_version, runThinPackSetup);
   } else if (server.modpack_source === 'modrinth') {
     await installModrinthModpack(server, serverDir, apiKey);
   }
@@ -279,7 +312,8 @@ async function freshInstallModpack(server, serverDir) {
 
   if (server.modpack_source === 'curseforge') {
     if (!apiKey) throw new Error('Clé API CurseForge manquante');
-    await installCurseForgeModpack(server, serverDir, modsDir, apiKey, server.mc_version, runThinPackSetup);
+    // Mise à jour : l'accord a été donné en la lançant, le serveur ne doit pas attendre éteint
+    await installCurseForgeModpack({ ...server, _install: { confirmed: true } }, serverDir, modsDir, apiKey, server.mc_version, runThinPackSetup);
   } else if (server.modpack_source === 'modrinth') {
     await installModrinthModpack(server, serverDir, apiKey);
   } else {
@@ -289,6 +323,7 @@ async function freshInstallModpack(server, serverDir) {
 
 module.exports = {
   installServer, installModsOnly, cleanForReinstall, freshInstallModpack, confirmClientPack, cancelClientPack, setIo,
+  saveInstallError, verifyPack,
   // Exposé pour les tests uniquement
   _internals: {
     downloadFile, downloadAny, safeJoin, installMrpack, ramAdvice, manifestMeta, clientOnlyReason,

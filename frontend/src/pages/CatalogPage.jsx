@@ -8,6 +8,7 @@ import DeployModal from '../components/catalog/DeployModal';
 import VanillaModal from '../components/catalog/VanillaModal';
 import { Search, X, AlertCircle, Box, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import PageHeader, { Page } from '../components/layout/PageHeader';
+import { SourceNotice, NoResults } from '../components/catalog/CatalogNotice';
 
 const MC_VERSIONS = ['26.2', '26.1.2', '26.1', '1.21.4', '1.21.1', '1.21', '1.20.4', '1.20.1', '1.19.4', '1.19.2', '1.18.2', '1.16.5', '1.12.2', '1.7.10'];
 const SOURCES = ['modrinth', 'curseforge'];
@@ -141,7 +142,7 @@ export default function CatalogPage() {
   const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['catalog', query, activeFilters],
     initialPageParam: 0,
-    getNextPageParam: (last, pages) => (last.data.length ? pages.length * PAGE_SIZE : undefined),
+    getNextPageParam: (last, pages) => (last.hasMore ? pages.length * PAGE_SIZE : undefined),
     queryFn: ({ pageParam }) => getCatalog({
       query,
       mcVersion:  (activeFilters.mcVersion  || []).join(',') || undefined,
@@ -160,6 +161,9 @@ export default function CatalogPage() {
     for (const mp of data?.pages.flatMap(p => p.data) || []) byKey.set(`${mp.source}:${mp.id}`, mp);
     return [...byKey.values()];
   }, [data]);
+
+  // Sources qui n'ont pas pu répondre : dit clairement, au lieu de passer pour « aucun résultat »
+  const failing = (data?.pages[0]?.sources || []).filter(s => s.status !== 'ok');
 
   const handleSearch = useCallback((e) => {
     e.preventDefault();
@@ -193,6 +197,7 @@ export default function CatalogPage() {
           <input
             className="input !h-10 pl-9 w-full"
             placeholder={t('catalog.search')}
+            aria-label={t('catalog.search')}
             value={inputValue}
             onChange={e => setInputValue(e.target.value)}
           />
@@ -260,6 +265,8 @@ export default function CatalogPage() {
         )}
       </div>
 
+      {modpacks.length > 0 && <SourceNotice failing={failing} onRetry={refetch} />}
+
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
           {Array.from({ length: 12 }).map((_, i) => (
@@ -274,11 +281,10 @@ export default function CatalogPage() {
           <button className="btn-secondary mt-3" onClick={() => refetch()}>{t('catalog.retry')}</button>
         </div>
       ) : modpacks.length === 0 ? (
-        <div className="card flex flex-col items-center py-16 gap-2 text-center">
-          <Search size={20} strokeWidth={1.5} className="text-fg-3 mb-1" />
-          <p className="font-medium text-fg text-[14px]">{t('catalog.noResults')}</p>
-          {query && <p className="text-[13px] text-fg-2">{t('catalog.noResultsHint')}</p>}
-        </div>
+        <NoResults
+          query={query} filterCount={totalFilterCount} failing={failing}
+          onClearFilters={clearAllFilters} onClearSearch={() => { setQuery(''); setInputValue(''); }} onRetry={refetch}
+        />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 stagger">
           {modpacks.map(mp => (

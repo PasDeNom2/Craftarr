@@ -16,6 +16,8 @@ Deploy vanilla, modpacks (CurseForge / Modrinth) and custom packs in a few click
 - **Server dashboard** — status, RAM/CPU metrics, live console, RCON commands
 - **Players panel** — online status in real-time, join/leave history, ban/unban
 - **Auto-updater** — periodic modpack update check, pre-update backup, one-click rollback
+- **Modpack check** — compares the installed mods with what the modpack expects, then downloads missing or damaged files one by one
+- **Resumable installs** — live progress (files, speed, warnings); after a failure, resume without downloading everything again
 - **Automatic backups** — worlds, configs, plugins saved as timestamped `.zip`, plus optional incremental **offsite copies with restic** (S3, SFTP, REST, folder)
 - **Paper & Purpur** — plugin servers with a built-in Modrinth plugin installer
 - **Per-mod updates** — see and apply new compatible versions of each installed mod or plugin

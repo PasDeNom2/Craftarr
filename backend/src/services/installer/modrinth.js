@@ -4,9 +4,10 @@ const AdmZip = require('adm-zip');
 const { getDb } = require('../../config/database');
 const modrinth = require('../modrinth');
 const { isMcVersion } = require('../mcVersion');
-const { progress } = require('./progress');
-const { downloadFile, safeJoin } = require('./download');
-const { reportModProblems, writePackMeta, formatFailures } = require('./utils');
+const { progress, tracker } = require('./progress');
+const { downloadFile, safeJoin, runPool } = require('./download');
+const { downloadPackFile, matches } = require('./packFile');
+const { reportModProblems, writePackMeta, formatFailures, missingFilesError } = require('./utils');
 
 const DATA_PATH = process.env.DATA_PATH || '/data';
 
@@ -34,8 +35,8 @@ async function installModrinthModpack(server, serverDir, apiKey) {
 
   progress(server.id, 'download', 'Téléchargement du modpack Modrinth', 30);
   const mrpackPath = path.join(DATA_PATH, 'servers', server.id, 'modpack.mrpack');
-  await downloadFile(primaryFile.url, mrpackPath, pct =>
-    progress(server.id, 'download', `Téléchargement : ${pct}%`, 30 + Math.floor(pct * 0.2))
+  await downloadFile(primaryFile.url, mrpackPath, (pct, bytes, totalBytes) =>
+    progress(server.id, 'download', `Téléchargement : ${pct}%`, 30 + Math.floor(pct * 0.2), { bytes, totalBytes })
   );
 
   progress(server.id, 'extract', 'Extraction et installation des mods serveur', 50);
@@ -102,39 +103,34 @@ async function installMrpack(server, mrpackPath, serverDir, apiKey) {
 
   let downloaded = 0;
   const failures = [];
-  const CONCURRENCY = 5;
+  const track = tracker(server.id, { total: serverFiles.length, base: 55, span: 25 });
 
-  for (let i = 0; i < serverFiles.length; i += CONCURRENCY) {
-    const batch = serverFiles.slice(i, i + CONCURRENCY);
-    await Promise.all(batch.map(async (file) => {
-      // Le chemin dans l'index est relatif à la racine du serveur (ex: "mods/mod.jar")
-      const dest = safeJoin(serverDir, file.path);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      if (fs.existsSync(dest)) { downloaded++; return; }
-
-      // Hash fourni par l'index (sha512 prioritaire) → détecte les fichiers corrompus
-      const expected = file.hashes?.sha512 ? { sha512: file.hashes.sha512 }
-        : file.hashes?.sha1 ? { sha1: file.hashes.sha1 } : {};
-
-      // Essayer chaque URL de téléchargement dans l'ordre
-      for (const url of file.downloads || []) {
-        try {
-          await downloadFile(url, dest, null, expected);
-          downloaded++;
-          return;
-        } catch (err) {
-          console.warn(`[Installer] ${err.message} (${url})`);
-        }
+  await runPool(serverFiles, 6, async (file) => {
+    // Le chemin dans l'index est relatif à la racine du serveur (ex: "mods/mod.jar")
+    const dest = safeJoin(serverDir, file.path);
+    const name = path.basename(file.path);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    track.start(name);
+    // Hash fourni par l'index → détecte les fichiers corrompus
+    const spec = { urls: file.downloads || [], sha512: file.hashes?.sha512, sha1: file.hashes?.sha1, size: file.fileSize };
+    try {
+      if (!(fs.existsSync(dest) && await matches(dest, spec))) {
+        await downloadPackFile(spec, dest, (pct, received) => track.bytes(name, received));
       }
-      failures.push(file.path);
-    }));
-    const pct = Math.min(100, Math.round((i + CONCURRENCY) / serverFiles.length * 100));
-    progress(server.id, 'mods', `Mods : ${downloaded}/${serverFiles.length}`, 55 + Math.floor(pct * 0.25));
-  }
+      downloaded++;
+      track.end(name, true, file.fileSize);
+    } catch (err) {
+      console.warn(`[Installer] ${err.message} (${file.path})`);
+      if (fs.existsSync(dest)) { downloaded++; track.end(name); return; } // fichier déposé à la main : gardé
+      failures.push({ name: file.path, url: file.downloads?.[0] || null, reason: 'téléchargement impossible' });
+      track.end(name, false);
+    }
+  });
 
   console.log(`[Installer] Modrinth mods: ${downloaded} téléchargés, ${failures.length} échoués, ${clientOnlySkipped} client-only ignorés`);
   if (failures.length) {
-    throw new Error(`${failures.length} fichier(s) du modpack n'ont pas pu être téléchargés : ${formatFailures(failures)}. Relancez l'installation.`);
+    if (!server._install?.skipMissing) throw missingFilesError(failures);
+    progress(server.id, 'warn', `${failures.length} fichier(s) manquant(s) ignoré(s) à votre demande : ${formatFailures(failures.map(f => f.name))}`, 80);
   }
   progress(server.id, 'mods_done', `${downloaded} mods installés`, 80);
   return packMeta;

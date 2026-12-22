@@ -14,6 +14,7 @@ import { useI18n } from '../../i18n';
 import Switch from '../ui/Switch';
 import Modal from '../ui/Modal';
 import ConfirmDialog from '../ui/ConfirmDialog';
+import PackCheck from './PackCheck';
 import Segmented from '../ui/Segmented';
 import SourceBadge from '../ui/SourceBadge';
 import { LOADER_LABEL, isPluginLoader } from '../../utils/loaders';
@@ -329,6 +330,8 @@ export default function ModsPanel({ server }) {
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
       onDrop={e => { e.preventDefault(); setDragging(false); if (!busy) upload(e.dataTransfer.files); }}
     >
+      <PackCheck server={server} />
+
       {/* Barre d'actions */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -470,14 +473,14 @@ export default function ModsPanel({ server }) {
           </div>
         ) : (
           <>
-            <div className="hidden md:grid grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 h-9 items-center border-b border-line text-[12px] text-fg-3 font-medium">
+            <div className="hidden lg:grid grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 h-9 items-center border-b border-line text-[12px] text-fg-3 font-medium">
               <span>{t(isPlugin ? 'serverTypes.plugins.colPlugin' : 'mods.colMod')}</span><span>{t('mods.colVersion')}</span><span>{t('mods.colLoader')}</span><span />
             </div>
             <ul className="divide-y divide-line">
               {shown.map(mod => {
                 const upd = mod.enabled ? updateByFile.get(mod.file) : null;
                 return (
-                  <li key={mod.file} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 58px' }} className={clsx('grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 py-2.5 items-center row-hover', !mod.enabled && 'opacity-55')}>
+                  <li key={mod.file} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 58px' }} className={clsx('grid grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_160px_96px_104px] gap-4 px-4 py-2.5 items-center row-hover', !mod.enabled && 'opacity-55')}>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <p className="text-[13.5px] text-fg truncate">{mod.name}</p>
@@ -498,8 +501,8 @@ export default function ModsPanel({ server }) {
                       </div>
                       <p className="text-[11.5px] text-fg-3 font-mono truncate">{mod.file}</p>
                     </div>
-                    <p className="hidden md:block text-[12.5px] text-fg-2 font-mono truncate" title={mod.version || ''}>{mod.version || '—'}</p>
-                    <p className="hidden md:flex text-[12px] text-fg-2 items-center gap-1.5">
+                    <p className="hidden lg:block text-[12.5px] text-fg-2 font-mono truncate" title={mod.version || ''}>{mod.version || '—'}</p>
+                    <p className="hidden lg:flex text-[12px] text-fg-2 items-center gap-1.5">
                       {LOADER_LABEL[mod.loader] || '—'}
                       {mod.clientOnly && <span className="text-[10.5px] px-1.5 rounded border border-line-strong text-fg-3">client</span>}
                     </p>

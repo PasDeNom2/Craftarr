@@ -19,6 +19,9 @@ if (!window.matchMedia) {
   });
 }
 
+// jsdom n'a pas ResizeObserver (contrôle segmenté, courbes)
+window.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
 afterEach(() => {
   cleanup();
   localStorage.clear();

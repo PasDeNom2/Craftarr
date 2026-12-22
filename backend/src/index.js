@@ -45,8 +45,12 @@ const interruptedUpdates = require('./services/updater').recoverInterruptedUpdat
 {
   const { getDb } = require('./config/database');
   const db = getDb();
-  const stuck = db.prepare("UPDATE servers SET status = 'error' WHERE status IN ('installing', 'updating')").run();
-  if (stuck.changes > 0) console.log(`[Startup] ${stuck.changes} serveur(s) bloqué(s) en installing/updating → réinitialisés à 'error'`);
+  const at = new Date().toISOString();
+  const reset = (status, kind, message) => db.prepare("UPDATE servers SET status = 'error', install_error = ? WHERE status = ?")
+    .run(JSON.stringify({ kind, message, failures: [], at }), status).changes;
+  const stuck = reset('installing', 'install', 'Installation interrompue par un arrêt de Craftarr')
+    + reset('updating', 'update', 'Mise à jour interrompue par un arrêt de Craftarr');
+  if (stuck > 0) console.log(`[Startup] ${stuck} serveur(s) bloqué(s) en installing/updating → réinitialisés à 'error'`);
 }
 
 // ─── Express ────────────────────────────────────────────────

@@ -31,70 +31,109 @@ function getCurseForgeKey() {
   return process.env.CURSEFORGE_API_KEY || '';
 }
 
+// Pourquoi une source n'a rien renvoyé : affiché dans le catalogue au lieu d'un simple « aucun résultat »
+function failureReason(err) {
+  const status = err.response?.status;
+  if (status === 401 || status === 403) return 'bad_key';
+  if (status === 429) return 'rate_limit';
+  return 'unreachable';
+}
+
 async function fetchFromSource(source, searchParams) {
   const apiKey = getSourceApiKey(source);
 
-  try {
-    if (source.id === 'curseforge' || (source.format === 'curseforge' && source.is_builtin)) {
-      if (!apiKey) { console.warn('[Aggregator] CurseForge : clé API manquante'); return []; }
-      const res = await curseforge.searchModpacks(apiKey, searchParams);
-      return res.data;
-    }
-
-    if (source.id === 'modrinth' || source.format === 'modrinth') {
-      const res = await modrinth.searchModpacks(apiKey, searchParams);
-      return res.data;
-    }
-
-    // Source custom
-    return await fetchCustomSource(source, searchParams.query);
-  } catch (err) {
-    const status = err.response?.status;
-    if (status === 403 || status === 401) {
-      console.error(`[Aggregator] ${source.name} : clé API rejetée (${status}) — vérifiez la clé dans Paramètres`);
-    } else {
-      console.error(`[Aggregator] Erreur source ${source.name}:`, err.message);
-    }
-    return [];
+  if (source.id === 'curseforge' || (source.format === 'curseforge' && source.is_builtin)) {
+    if (!apiKey) throw Object.assign(new Error('clé API manquante'), { reason: 'no_key' });
+    const { data, pagination } = await curseforge.searchModpacks(apiKey, searchParams);
+    // L'API refuse d'aller au-delà de 10 000 résultats
+    const end = (searchParams.index || 0) + data.length;
+    return { data, hasMore: data.length > 0 && end < Math.min(pagination?.totalCount ?? Infinity, 10000) };
   }
+
+  if (source.id === 'modrinth' || source.format === 'modrinth') {
+    const { data, pagination } = await modrinth.searchModpacks(apiKey, searchParams);
+    return { data, hasMore: data.length > 0 && (searchParams.index || 0) + data.length < (pagination?.total ?? 0) };
+  }
+
+  // Source personnalisée : tout arrive en une fois (« Afficher plus » la rechargeait à l'infini)
+  if (searchParams.index) return { data: [], hasMore: false };
+  return { data: await fetchCustomSource(source, searchParams.query), hasMore: false };
 }
 
-async function aggregateSearch(searchParams = {}) {
+/** Lien collé dans la recherche (modrinth.com/modpack/…, curseforge.com/minecraft/modpacks/…), ou null. */
+function parseModpackLink(query) {
+  const m = String(query || '').match(/modrinth\.com\/(?:modpack|project)\/([\w-]+)/i);
+  if (m) return { source: 'modrinth', slug: m[1] };
+  const c = String(query || '').match(/curseforge\.com\/minecraft\/modpacks\/([\w-]+)/i);
+  return c ? { source: 'curseforge', slug: c[1].toLowerCase() } : null;
+}
+
+/** Le modpack visé par un lien collé, demandé directement à sa source. */
+async function findByLink(source, slug) {
+  const apiKey = getSourceApiKey(source);
+  if (source.id === 'modrinth') {
+    const pack = await modrinth.getModpack(apiKey, slug).catch(err => {
+      if (err.response?.status === 404) return null;
+      throw err;
+    });
+    return { data: pack ? [pack] : [], hasMore: false };
+  }
+  if (!apiKey) throw Object.assign(new Error('clé API manquante'), { reason: 'no_key' });
+  return { data: (await curseforge.searchModpacks(apiKey, { slug, pageSize: 1 })).data, hasMore: false };
+}
+
+const normalizeName = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** 0 = nom exact, 1 = commence par, 2 = contient tous les mots, 3 = le reste. */
+function matchRank(name, query) {
+  const n = normalizeName(name);
+  if (n === query) return 0;
+  if (n.startsWith(query)) return 1;
+  return query.split(' ').every(w => n.includes(w)) ? 2 : 3;
+}
+
+/**
+ * Recherche dans toutes les sources actives.
+ * Retourne { data, hasMore, sources: [{ id, name, status, count }] } — status : ok, no_key,
+ * bad_key, rate_limit ou unreachable. Une source en panne n'empêche pas les autres.
+ */
+async function searchCatalog(searchParams = {}) {
   let sources = getActiveSources();
-  // Filtre par source si spécifié
-  if (searchParams.source) {
+  const link = parseModpackLink(searchParams.query);
+  if (link) {
+    sources = sources.filter(s => s.id === link.source);
+  } else if (searchParams.source) {
     // Plusieurs sources possibles, séparées par des virgules (cocher les deux ne donnait aucun résultat)
     const wanted = String(searchParams.source).split(',');
     sources = sources.filter(s => wanted.includes(s.id));
   }
   const results = await Promise.allSettled(
-    sources.map(source => fetchFromSource(source, searchParams))
+    sources.map(source => (link ? findByLink(source, link.slug) : fetchFromSource(source, searchParams)))
   );
 
-  // Une source en panne n'empêche pas les autres ; si toutes le sont, l'erreur est affichée
-  const failures = results.filter(r => r.status === 'rejected');
-  for (const f of failures) console.warn('[Catalogue]', f.reason.message);
-  if (failures.length && failures.length === results.length) throw failures[0].reason;
-
-  const all = [];
-  results.forEach((r, i) => {
-    if (r.status === 'fulfilled') {
-      r.value.forEach(item => {
-        all.push({ ...item, _sourceName: sources[i].name });
-      });
+  const seen = new Map(); // source:id → modpack
+  let hasMore = false;
+  const report = results.map((r, i) => {
+    const { id, name } = sources[i];
+    if (r.status === 'rejected') {
+      const status = r.reason?.reason || failureReason(r.reason || {});
+      console.warn(`[Catalogue] ${name} : ${status} (${r.reason?.message})`);
+      return { id, name, status, count: 0 };
     }
+    hasMore = hasMore || r.value.hasMore;
+    for (const item of r.value.data) {
+      const key = `${item.source}:${item.id}`;
+      if (!seen.has(key)) seen.set(key, { ...item, _sourceName: name });
+    }
+    return { id, name, status: 'ok', count: r.value.data.length };
   });
 
-  // Déduplique par nom+source, trie par downloadCount
-  const seen = new Set();
-  return all
-    .filter(item => {
-      const key = `${item.source}:${item.id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((a, b) => (b.downloadCount || 0) - (a.downloadCount || 0));
+  const query = link ? '' : normalizeName(searchParams.query);
+  const data = [...seen.values()]
+    .map(item => ({ item, rank: query ? matchRank(item.name, query) : 0 }))
+    .sort((a, b) => a.rank - b.rank || (b.item.downloadCount || 0) - (a.item.downloadCount || 0))
+    .map(({ item }) => item);
+  return { data, hasMore, sources: report };
 }
 
 async function getModpackDetail(sourceId, modpackId) {
@@ -130,4 +169,7 @@ async function getModpackVersions(sourceId, modpackId) {
   return [];
 }
 
-module.exports = { aggregateSearch, getModpackDetail, getModpackVersions, getSourceApiKey, getCurseForgeKey };
+module.exports = {
+  searchCatalog, getModpackDetail, getModpackVersions, getSourceApiKey, getCurseForgeKey,
+  _internals: { parseModpackLink, matchRank, normalizeName },
+};

@@ -7,7 +7,7 @@ import {
   Pause, Play, ChevronRight, LogIn, LogOut, MessageSquare, Minus, Plus,
 } from 'lucide-react';
 import { useServerSocket } from '../../hooks/useSocket';
-import { sendRcon, confirmClientPack, cancelInstall, getPlayers } from '../../services/api';
+import { sendRcon, getPlayers } from '../../services/api';
 import { useLogsStore, useMetricsStore } from '../../store';
 import { useI18n } from '../../i18n';
 import { parseLine, groupEntries } from './console/parseLog';
@@ -128,9 +128,6 @@ export default function Console({ server }) {
   const [following, setFollowing] = useState(true);
   const [unread, setUnread] = useState(0);
   const [sending, setSending] = useState(false);
-  const [installProgress, setInstallProgress] = useState(null);
-  const [noServerPack, setNoServerPack] = useState(null);
-  const [confirming, setConfirming] = useState(false);
   const [insert, setInsert] = useState(null);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -172,18 +169,9 @@ export default function Console({ server }) {
   useServerSocket(server.id, server.container_id, {
     log: handleLog,
     metrics: handleMetrics,
-    'install:progress': ({ serverId, step, message, percent }) => {
-      if (serverId !== server.id) return;
-      setInstallProgress({ step, message, percent });
-      setNoServerPack(null); // l'installation a repris (confirmée ici ou depuis un autre onglet)
-    },
-    'install:no-server-pack': ({ serverId, modpackName }) => { if (serverId === server.id) setNoServerPack({ modpackName }); },
   });
 
   useEffect(() => () => clearTimeout(playersRefresh.current), []);
-  useEffect(() => {
-    if (server.status !== 'installing') { setInstallProgress(null); setNoServerPack(null); }
-  }, [server.status]);
 
   // ── Préparation des entrées : bruit retiré, stacktraces regroupées, filtre + recherche
   const rawLines = useMemo(() => logs[server.id] || [], [logs, server.id]);
@@ -331,42 +319,6 @@ export default function Console({ server }) {
             </ToolButton>
           </div>
         </div>
-
-        {/* ── Installation en cours ── */}
-        {server.status === 'installing' && !noServerPack && (
-          <div className="shrink-0 px-4 pb-2.5">
-            <div className="flex items-center justify-between mb-1.5 gap-3">
-              <span className="text-[11px] font-mono text-fg-2 truncate">{installProgress?.message ?? t('console.installing')}</span>
-              <span className="text-[11px] font-mono text-fg-3">{installProgress?.percent ?? 0}%</span>
-            </div>
-            <div className="w-full rounded-full overflow-hidden h-[3px] bg-surface-2">
-              <div className="h-full rounded-full transition-all duration-300 bg-fg" style={{ width: `${installProgress?.percent ?? 0}%` }} />
-            </div>
-          </div>
-        )}
-
-        {/* ── Pas de server pack : confirmation ── */}
-        {noServerPack && (
-          <div className="shrink-0 px-4 py-3 flex flex-col gap-2 border-b" style={{ background: 'rgba(var(--warn-rgb),0.06)', borderColor: 'rgba(var(--warn-rgb),0.15)' }}>
-            <div className="flex items-start gap-2">
-              <AlertTriangle size={14} strokeWidth={1.5} className="text-warn mt-0.5 shrink-0" />
-              <div>
-                <p className="text-[12px] font-semibold text-warn">{t('console.noServerPack')}</p>
-                <p className="text-[11px] text-fg-2 mt-0.5">{t('console.noServerPackDesc')}</p>
-              </div>
-            </div>
-            <div className="flex gap-2 mt-1">
-              <button className="btn-primary text-xs py-1.5 px-3" disabled={confirming}
-                onClick={async () => { setConfirming(true); try { await confirmClientPack(server.id); setNoServerPack(null); } catch {} setConfirming(false); }}>
-                {confirming ? '…' : t('console.useClientPack')}
-              </button>
-              <button className="btn-secondary text-xs py-1.5 px-3" disabled={confirming}
-                onClick={async () => { try { await cancelInstall(server.id); setNoServerPack(null); } catch {} }}>
-                {t('common.cancel')}
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* ── Logs ── */}
         <div className="well relative flex-1 min-h-0 mx-2 rounded-xl overflow-hidden">

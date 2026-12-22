@@ -24,3 +24,16 @@ test('la question disparaît dès que l\'installation reprend, et tout à la fin
   emit(id, 'install:done', {});
   assert.deepEqual(seenBy(id), []);
 });
+
+test('avertissements cumulés sans masquer l\'étape, et barre qui ne recule pas', () => {
+  const { snapshot, clear } = require('../src/services/installer/progress');
+  const id = 'cccccccc-3';
+  progress(id, 'mods', 'Mods : 3/10', 60, { done: 3, total: 10 });
+  progress(id, 'warn', 'Peu de RAM', 40);
+  const s = snapshot(id);
+  assert.equal(s.phase, 'mods');
+  assert.equal(s.percent, 60);
+  assert.deepEqual(s.warnings, ['Peu de RAM']);
+  clear(id);
+  assert.equal(snapshot(id), null);
+});

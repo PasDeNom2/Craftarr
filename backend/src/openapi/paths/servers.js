@@ -153,9 +153,16 @@ module.exports = {
   '/api/servers/{id}/reinstall': {
     post: {
       tags: ['Serveurs'],
-      summary: 'Réinstaller depuis zéro un serveur en état d\'erreur',
+      summary: 'Réinstaller un serveur en état d\'erreur (depuis zéro, ou en reprenant)',
       security: AUTH_ANY,
       parameters: [serverIdParam],
+      requestBody: jsonBody({
+        type: 'object',
+        properties: {
+          resume: { type: 'boolean', description: 'Garder les fichiers déjà téléchargés' },
+          skipMissing: { type: 'boolean', description: 'Continuer sans les fichiers introuvables' },
+        },
+      }),
       responses: {
         200: okResp('Réinstallation démarrée'),
         400: errResp('Le serveur n\'est pas en erreur'),

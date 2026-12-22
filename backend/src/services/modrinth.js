@@ -10,7 +10,7 @@ function createClient(apiKey) {
   return axios.create({ baseURL: BASE_URL, headers, timeout: 15000 });
 }
 
-async function searchModpacks(apiKey, { query = '', mcVersion, loader, category, limit = 20, offset = 0, sortBy = 'downloads' } = {}) {
+async function searchModpacks(apiKey, { query = '', mcVersion, loader, category, limit = 20, index = 0, offset = index, sortBy } = {}) {
   const client = createClient(apiKey);
   const facets = [['project_type:modpack']];
   // Chaque valeur multiple = OR dans le même tableau de facets
@@ -24,7 +24,8 @@ async function searchModpacks(apiKey, { query = '', mcVersion, loader, category,
       facets: JSON.stringify(facets),
       limit,
       offset,
-      index: sortBy,
+      // Trier par popularité pendant une recherche noyait le pack demandé sous les plus connus
+      index: sortBy || (query ? 'relevance' : 'downloads'),
     }
   });
 

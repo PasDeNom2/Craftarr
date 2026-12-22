@@ -6,19 +6,19 @@ const BASE_URL = 'https://api.curseforge.com';
 const MINECRAFT_GAME_ID = 432;
 const MODPACKS_CLASS_ID = 4471;
 
-// Mapping catégorie générique → categoryId CurseForge
+// Catégorie générique → categoryId CurseForge (GET /v1/categories?gameId=432&classId=4471)
 const CF_CATEGORY_IDS = {
-  'adventure':    4475,
-  'technology':   4472,
-  'magic':        4484,
-  'exploration':  4476,
-  'combat':       4792,
-  'quests':       4718,
-  'multiplayer':  4498,
-  'challenging':  4730,
-  'kitchen-sink': 4478,
-  'lightweight':  5128,
-  'sci-fi':       4695,
+  'adventure':    4475, // adventure-and-rpg
+  'technology':   4472, // tech
+  'magic':        4473, // magic
+  'exploration':  4476, // exploration
+  'combat':       4483, // combat-pvp
+  'quests':       4478, // quests
+  'multiplayer':  4484, // multiplayer
+  'challenging':  4479, // hardcore
+  'kitchen-sink': 4482, // extra-large
+  'lightweight':  4481, // small-light
+  'sci-fi':       4474, // sci-fi
 };
 
 const CF_LOADER_TYPES = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
@@ -34,7 +34,7 @@ function createClient(apiKey) {
   });
 }
 
-async function searchModpacks(apiKey, { query = '', mcVersion, loader, category, sortField = 2, pageSize = 20, index = 0 } = {}) {
+async function searchModpacks(apiKey, { query = '', slug, mcVersion, loader, category, sortField = 2, pageSize = 20, index = 0 } = {}) {
   if (!apiKey) return { data: [], pagination: { total: 0 } };
   const client = createClient(apiKey);
   const params = {
@@ -46,16 +46,17 @@ async function searchModpacks(apiKey, { query = '', mcVersion, loader, category,
     pageSize,
     index,
   };
-  if (mcVersion) params.gameVersion = mcVersion.split(',')[0].trim(); // CurseForge accepte 1 version
-  if (category) {
-    // Prend le premier categoryId valide parmi les catégories sélectionnées
-    const cats = category.split(',').map(c => c.trim());
-    const catId = cats.map(c => CF_CATEGORY_IDS[c]).find(Boolean);
-    if (catId) params.categoryId = catId;
-  }
-  // Un seul loader accepté, et uniquement avec une version de Minecraft
-  const loaderType = loader && mcVersion && CF_LOADER_TYPES[loader.split(',')[0].trim()];
-  if (loaderType) params.modLoaderType = loaderType;
+  if (slug) params.slug = slug;
+  // Les listes sont acceptées telles quelles : seule la première valeur cochée comptait avant
+  const list = (value, map = v => v) => (value ? value.split(',').map(v => map(v.trim())).filter(Boolean) : []);
+  const versions = list(mcVersion);
+  // 4 versions au plus par requête (limite de l'API)
+  if (versions.length) params.gameVersions = JSON.stringify(versions.slice(0, 4));
+  const categoryIds = list(category, c => CF_CATEGORY_IDS[c]);
+  if (categoryIds.length) params.categoryIds = JSON.stringify(categoryIds);
+  // Le loader n'est pris en compte qu'avec une version de Minecraft
+  const loaderTypes = list(loader, l => CF_LOADER_TYPES[l]);
+  if (versions.length && loaderTypes.length) params.modLoaderTypes = JSON.stringify(loaderTypes);
 
   const res = await client.get('/v1/mods/search', { params });
   return {
@@ -132,7 +133,7 @@ async function getFileById(apiKey, modpackId, fileId) {
 
 /**
  * Infos projet (slug, distribution autorisée…) pour une liste de projectIDs, par lots de 50.
- * Retourne une Map projectId(string) → { slug, name, allowModDistribution }.
+ * Retourne une Map projectId(string) → { slug, name, allowModDistribution, classId, websiteUrl, thumbnailUrl }.
  */
 async function getModsInfo(apiKey, modIds) {
   const client = createClient(apiKey);
@@ -143,7 +144,10 @@ async function getModsInfo(apiKey, modIds) {
       try {
         const res = await client.post('/v1/mods', { modIds: chunk }, { timeout: 30000 });
         for (const m of res.data.data || []) {
-          out.set(String(m.id), { slug: m.slug, name: m.name, allowModDistribution: m.allowModDistribution !== false });
+          out.set(String(m.id), {
+            slug: m.slug, name: m.name, allowModDistribution: m.allowModDistribution !== false,
+            classId: m.classId, websiteUrl: m.links?.websiteUrl || null, thumbnailUrl: m.logo?.thumbnailUrl || null,
+          });
         }
         break;
       } catch (err) {

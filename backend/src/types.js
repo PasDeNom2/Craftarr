@@ -40,6 +40,7 @@
  * @property {string | null} pregen_message
  * @property {string} pregen_worlds
  * @property {number} pregen_world_index
+ * @property {string | null} install_error
  */
 
 /**
