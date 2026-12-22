@@ -1,0 +1,46 @@
+{
+  "update": {
+    "title": "Craftarr update",
+    "sectionTitle": "Craftarr version",
+    "sectionDesc": "Update Craftarr in one click. Your Minecraft servers keep running.",
+    "navAvailable": "Update ({version})",
+    "check": "Check now",
+    "checkFailed": "GitHub can't be reached: try again in a few minutes",
+    "latest": "You have the latest version",
+    "upToDate": "Craftarr {version} is up to date",
+    "availableVersion": "Version {version} is available",
+    "running": "Updating…",
+    "follow": "View progress",
+    "notes": "What's new",
+    "whatHappens": "This takes a few minutes. The interface only drops out briefly at the end, and your Minecraft servers keep running. If the new version doesn't start, the current one is put back.",
+    "start": "Update",
+    "retry": "Try again",
+    "startError": "The update couldn't start",
+    "hide": "Hide",
+    "runningHint": "You can hide this window, the update keeps going.",
+    "reconnecting": "connecting to the new version…",
+    "reloading": "Done, reloading the interface…",
+    "updatedTo": "Craftarr is now on version {version}",
+    "showLog": "Show log",
+    "unsupported": "This installation can't be updated in one click. On the machine, in the Craftarr folder (setup.bat on Windows):",
+    "rolledBack": "Version {version} is still running.",
+    "notRolledBack": "Going back to version {version} couldn't be confirmed: run setup.sh or setup.bat on the machine if Craftarr misbehaves.",
+    "steps": {
+      "prepare": "Preparing",
+      "download": "Downloading the version",
+      "build": "Building (the longest step)",
+      "restart": "Restarting Craftarr"
+    },
+    "errors": {
+      "local_changes": "Craftarr files were modified on this machine (listed in the log). Undo or save those changes before updating.",
+      "diverged": "The Craftarr folder contains commits or files that don't come from the official version.",
+      "custom_compose": "The docker-compose.override file isn't supported on Windows. Update with setup.bat.",
+      "download": "The new version couldn't be downloaded.",
+      "build": "Building the new version failed.",
+      "start": "The new version didn't start.",
+      "helper": "Docker couldn't launch the update.",
+      "interrupted": "The update was interrupted.",
+      "other": "The update failed."
+    }
+  }
+}

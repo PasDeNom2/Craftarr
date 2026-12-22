@@ -76,7 +76,7 @@ function buildOpenApiSpec({ fresh = false } = {}) {
     openapi: '3.1.0',
     info: {
       title: 'Craftarr API',
-      version: '1.0.0',
+      version: require('../services/selfUpdate').currentVersion,
       description: 'API HTTP de gestion de serveurs Minecraft Craftarr. Authentification via jeton JWT de session (`Authorization: Bearer <jwt>`) ou clé API (`X-API-Key: cra_…` ou `Authorization: Bearer cra_…`).',
     },
     servers: [

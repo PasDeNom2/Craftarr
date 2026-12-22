@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { extraSettingsSections } from '../extensions/registry';
+import UpdateSection from '../components/update/UpdateSection';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { Check, Moon, Sun, Monitor, ChevronDown, ChevronRight, Download, HardDrive, Trash2 } from 'lucide-react';
@@ -421,6 +422,7 @@ function OrphanBackupsSection() {
 export default function SettingsPage() {
   const { t } = useI18n();
   const { data: sources = [] } = useQuery({ queryKey: ['sources'], queryFn: getSources, staleTime: 30000 });
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const hasKey = (id) => !!sources.find(s => s.id === id)?.has_api_key;
 
   return (
@@ -428,6 +430,12 @@ export default function SettingsPage() {
       <PageHeader title={t('settings.title')} description={t('settings.subtitle')} />
 
       <div>
+        {isAdmin && (
+          <Section title={t('update.sectionTitle')} description={t('update.sectionDesc')}>
+            <UpdateSection />
+          </Section>
+        )}
+
         <Section title={t('settings.theme')} description={t('settings.themeHint')}>
           <ThemePicker />
         </Section>

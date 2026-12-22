@@ -5,7 +5,7 @@ const { verifyUserToken, verifyApiKey } = require('../config/secrets');
 const ALL_PERMS = ['view', 'console', 'power', 'files', 'players', 'backups', 'manage'];
 const VALID_PERMS = new Set(ALL_PERMS);
 
-const ADMIN_PREFIXES = ['/settings', '/sources', '/users', '/activity', '/offsite', '/router', '/backups/orphans'];
+const ADMIN_PREFIXES = ['/settings', '/sources', '/users', '/activity', '/offsite', '/router', '/update', '/backups/orphans'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Découpe la colonne `perms` (virgules) en ensemble de permissions valides. */
@@ -131,7 +131,7 @@ function isPublicOrSignedRoute(method, l, req) {
 }
 
 function isSessionOnlyRoute(l) {
-  if (l[0] === 'api-keys') return true;
+  if (l[0] === 'api-keys' || l[0] === 'update') return true;
   if (l[0] === 'auth' && (l[1] === 'password' || l[1] === '2fa')) return true;
   return false;
 }

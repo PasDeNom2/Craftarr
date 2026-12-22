@@ -3,13 +3,14 @@ import { extraPages } from '../../extensions/registry';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { LayoutGrid, Compass, Settings, LogOut, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LayoutGrid, Compass, Settings, LogOut, Plus, PanelLeftClose, PanelLeftOpen, CircleArrowUp, Loader2 } from 'lucide-react';
 import { useServerStore, useAuthStore } from '../../store';
 import { useI18n } from '../../i18n';
 import ServerAvatar from '../ui/ServerAvatar';
 import LanguageSwitcher from '../ui/LanguageSwitcher';
 import { LogoMark } from '../ui/Logo';
 import { resetSocket } from '../../hooks/useSocket';
+import { useUpdateDialog, useUpdateStatus } from '../../hooks/useUpdate';
 
 const COLLAPSE_KEY = 'craftarr_sidebar_collapsed';
 
@@ -45,6 +46,23 @@ function NavItem({ to, icon: Icon, label, collapsed, end = true }) {
       <Icon size={16} strokeWidth={1.75} className="shrink-0" />
       {!collapsed && <span className="truncate">{label}</span>}
     </NavLink>
+  );
+}
+
+/** Visible seulement quand une nouvelle version de Craftarr existe, ou pendant son installation. */
+function UpdateItem({ collapsed }) {
+  const { t } = useI18n();
+  const show = useUpdateDialog(s => s.show);
+  const { data } = useUpdateStatus();
+  const running = data?.job?.state === 'running';
+  if (!running && !data?.available) return null;
+  const label = running ? t('update.running') : t('update.navAvailable', { version: data.latest });
+  const Icon = running ? Loader2 : CircleArrowUp;
+  return (
+    <button type="button" onClick={show} title={collapsed ? label : undefined} aria-label={label} className={clsx(itemClass(true, collapsed), !collapsed && 'w-full')}>
+      <Icon size={16} strokeWidth={1.75} className={clsx('shrink-0', running && 'animate-spin')} style={{ color: 'var(--success)' }} />
+      {!collapsed && <span className="truncate">{label}</span>}
+    </button>
   );
 }
 
@@ -126,6 +144,7 @@ export default function Sidebar() {
 
       {/* Pied : paramètres, langue, compte */}
       <div className="shrink-0 border-t border-line p-2 space-y-0.5">
+        {isAdmin && <UpdateItem collapsed={collapsed} />}
         {extraPages.filter(pg => pg.navKey && (!pg.adminOnly || isAdmin)).map(pg => (
           <NavItem key={pg.path} to={`/${pg.path}`} icon={pg.Icon || Settings} label={t(pg.navKey)} collapsed={collapsed} />
         ))}

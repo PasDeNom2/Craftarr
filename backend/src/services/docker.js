@@ -818,6 +818,7 @@ async function removeContainerAndImage(containerId) {
 }
 
 module.exports = {
+  ensureImage,
   docker,
   detectThinPackStartScript,
   createServerContainer,

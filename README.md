@@ -152,9 +152,19 @@ docker compose up -d --force-recreate
 # Stop (your data stays in ./data; Minecraft servers keep running)
 docker compose down
 
-# Update
+# Update by hand (or use the button in the interface, see below)
 git pull && ./setup.sh
 ```
+
+### Updating Craftarr
+
+When a new version is published, administrators see an **Update** button in the sidebar (also in **Settings → Craftarr version**). One click downloads the version, builds it while Craftarr keeps running, then restarts Craftarr. Minecraft servers are not touched. If the new version does not start, the previous one is put back along with its database.
+
+- The one-click update refuses to run if Craftarr's own files were modified on the machine: your changes are never overwritten. `.env` and `data/` are always kept.
+- Craftarr asks GitHub for the list of versions every 6 hours at most, while an administrator has the interface open.
+- Versions before 2.13.0 do not have the button: update once by hand.
+
+**Publishing a version** (maintainers): set the number in `backend/VERSION`, commit, then push the tag `vX.Y.Z`. The commit message becomes the "What's new" text. CI refuses a tag that does not match `backend/VERSION`.
 
 ---
 

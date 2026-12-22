@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n';
 import toast from 'react-hot-toast';
 import ErrorBoundary from '../ui/ErrorBoundary';
 import ConnectionBanner from '../ui/ConnectionBanner';
+import UpdateDialog from '../update/UpdateDialog';
 
 export default function Layout() {
   const { setServers, updateServer, addServer } = useServerStore();
@@ -100,6 +101,7 @@ export default function Layout() {
           </ErrorBoundary>
         </main>
       </div>
+      <UpdateDialog />
     </div>
   );
 }

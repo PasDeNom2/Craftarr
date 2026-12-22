@@ -1,0 +1,46 @@
+{
+  "update": {
+    "title": "Mise à jour de Craftarr",
+    "sectionTitle": "Version de Craftarr",
+    "sectionDesc": "Mettez Craftarr à jour en un clic. Vos serveurs Minecraft continuent de tourner.",
+    "navAvailable": "Mettre à jour ({version})",
+    "check": "Rechercher",
+    "checkFailed": "GitHub est injoignable : réessayez dans quelques minutes",
+    "latest": "Vous avez la dernière version",
+    "upToDate": "Craftarr {version} est à jour",
+    "availableVersion": "La version {version} est disponible",
+    "running": "Mise à jour en cours…",
+    "follow": "Voir l'avancement",
+    "notes": "Nouveautés",
+    "whatHappens": "Comptez quelques minutes. L'interface ne s'interrompt qu'un court instant à la fin, et vos serveurs Minecraft continuent de tourner. Si la nouvelle version ne démarre pas, l'actuelle est remise en place.",
+    "start": "Mettre à jour",
+    "retry": "Réessayer",
+    "startError": "La mise à jour n'a pas pu démarrer",
+    "hide": "Masquer",
+    "runningHint": "Vous pouvez masquer cette fenêtre, la mise à jour continue.",
+    "reconnecting": "connexion à la nouvelle version…",
+    "reloading": "Terminé, l'interface se recharge…",
+    "updatedTo": "Craftarr est maintenant en version {version}",
+    "showLog": "Afficher le journal",
+    "unsupported": "Cette installation ne permet pas la mise à jour en un clic. Sur la machine, dans le dossier de Craftarr (setup.bat sous Windows) :",
+    "rolledBack": "La version {version} reste en service.",
+    "notRolledBack": "Le retour à la version {version} n'a pas pu être confirmé : relancez setup.sh ou setup.bat sur la machine si Craftarr se comporte mal.",
+    "steps": {
+      "prepare": "Préparation",
+      "download": "Téléchargement de la version",
+      "build": "Construction (le plus long)",
+      "restart": "Redémarrage de Craftarr"
+    },
+    "errors": {
+      "local_changes": "Des fichiers de Craftarr ont été modifiés sur cette machine (liste dans le journal). Annulez ou enregistrez ces modifications avant de mettre à jour.",
+      "diverged": "Le dossier de Craftarr contient des commits ou des fichiers qui ne viennent pas de la version officielle.",
+      "custom_compose": "Le fichier docker-compose.override n'est pas pris en charge sous Windows. Mettez à jour avec setup.bat.",
+      "download": "La nouvelle version n'a pas pu être téléchargée.",
+      "build": "La construction de la nouvelle version a échoué.",
+      "start": "La nouvelle version n'a pas démarré.",
+      "helper": "Docker n'a pas pu lancer la mise à jour.",
+      "interrupted": "La mise à jour a été interrompue.",
+      "other": "La mise à jour a échoué."
+    }
+  }
+}
