@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Craftarr v2 — maquettes haute fidélité</title>
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=zodiak@400,500,600,700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600&family=JetBrains+Mono:wght@300;400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>
+  (function () { var t = localStorage.getItem('craftarr-theme'); if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = t; })();
+</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <pattern id="halftone" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="currentColor" opacity=".55"/></pattern>
+  </defs>
+</svg>
+<div class="app">
+  <aside class="side" id="side"></aside>
+  <div class="main">
+    <header class="top" id="top"></header>
+    <main class="view" id="view" tabindex="-1"></main>
+  </div>
+</div>
+<div class="savebar" id="savebar" role="region" aria-label="Modifications non enregistrées">
+  <div class="col"><span class="sb-t" id="sb-t">2 modifications</span><span class="sb-d" id="sb-d">s’appliqueront au prochain redémarrage</span></div>
+  <div class="row right"><button class="btn ghost sm" id="sb-cancel">Annuler</button><button class="btn light sm" id="sb-save">Enregistrer</button></div>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="icons.js"></script>
+<script src="covers.js"></script>
+<script src="motion.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

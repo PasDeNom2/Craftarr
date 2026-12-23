@@ -1,0 +1,33 @@
+{
+  "name": "craftarr-web",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && vite build --mode en",
+    "i18n": "node i18n.mjs --check",
+    "typecheck": "tsc --noEmit",
+    "api:types": "go run ../cmd/craftarr openapi > openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6",
+    "@codemirror/language": "^6",
+    "@codemirror/legacy-modes": "^6",
+    "@codemirror/search": "^6",
+    "@codemirror/state": "^6",
+    "@codemirror/view": "^6",
+    "@fontsource-variable/inter": "^5",
+    "@fontsource/jetbrains-mono": "^5",
+    "@solidjs/router": "^0.15",
+    "@lezer/highlight": "^1",
+    "openapi-fetch": "^0.14",
+    "solid-js": "^1.9"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7",
+    "typescript": "^5.9",
+    "vite": "^7",
+    "vite-plugin-solid": "^2.11"
+  }
+}

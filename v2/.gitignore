@@ -1,0 +1,6 @@
+/data/
+/web/node_modules/
+/web/dist/*
+!/web/dist/index.html
+/web/openapi.json
+*.exe

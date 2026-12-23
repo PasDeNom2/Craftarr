@@ -1,0 +1,74 @@
+# Craftarr v2 : deux services. Les serveurs Minecraft et le routeur de sous-domaines sont créés par Craftarr.
+services:
+  craftarr:
+    build: .
+    image: craftarr:2
+    container_name: craftarr
+    restart: unless-stopped
+    # utilisateur propriétaire de ./data sur l'hôte (comme les applications *arr)
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    ports:
+      - "${UI_PORT:-1024}:8080"
+    environment:
+      - CRAFTARR_DATA=/data
+      - DOCKER_HOST=tcp://docker-proxy:2375
+      # chemin de ./data vu depuis l'hôte : nécessaire pour monter les dossiers des serveurs Minecraft
+      - HOST_DATA_PATH=${HOST_DATA_PATH:-${PWD}/${CRAFTARR_DATA_DIR:-data}}
+      - TZ=${TZ:-UTC}
+      # langue des messages envoyés dans le jeu et sur Discord : fr ou en (l'interface suit chaque navigateur)
+      - CRAFTARR_LANG=${CRAFTARR_LANG:-fr}
+      # facultatif : clé d'API CurseForge (sinon, saisie dans l'interface, chiffrée en base)
+      - CURSEFORGE_API_KEY=${CURSEFORGE_API_KEY:-}
+      - CRAFTARR_LOG_FORMAT=${CRAFTARR_LOG_FORMAT:-text}
+      # HTTPS derrière un proxy inverse : mettre à true pour lire X-Forwarded-Proto / X-Forwarded-For
+      - CRAFTARR_TRUST_PROXY=${CRAFTARR_TRUST_PROXY:-false}
+    volumes:
+      # dossier des données sur l'hôte (doit être vide ou déjà v2 : une base v1 est refusée sans être modifiée)
+      - ./${CRAFTARR_DATA_DIR:-data}:/data
+    depends_on:
+      - docker-proxy
+    networks:
+      - craftarr
+      - docker-proxy
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    container_name: craftarr-docker-proxy
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - INFO=1
+      - POST=1
+      - EVENTS=1   # v2 : réagit aux événements Docker au lieu d'interroger en boucle
+      - EXEC=0
+      - VOLUMES=0
+      - SERVICES=0
+      - SWARM=0
+      - NODES=0
+      - TASKS=0
+      - SECRETS=0
+      - CONFIGS=0
+      - PLUGINS=0
+      - BUILD=0
+      - COMMIT=0
+      - AUTH=0
+      - SYSTEM=0
+      - DISTRIBUTION=0
+    networks:
+      - docker-proxy
+
+networks:
+  craftarr:
+    name: craftarr
+    driver: bridge
+  docker-proxy:
+    driver: bridge
+    internal: true

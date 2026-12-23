@@ -1,0 +1,8 @@
+web/node_modules
+web/dist
+web/openapi.json
+mockups
+docs
+data
+*.zip
+*.exe
