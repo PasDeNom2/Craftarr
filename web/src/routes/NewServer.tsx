@@ -1,6 +1,6 @@
 import { toast } from '../ui/bits';
 import { useNavigate } from '@solidjs/router';
-import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
+import { For, Show, createMemo, createResource, createSignal, type ParentProps } from 'solid-js';
 import { api, problemMessage } from '../api/client';
 import { addServer } from '../lib/fleet';
 import { Icon } from '../ui/Icon';
@@ -36,6 +36,16 @@ function cmp(a: string, b: string) {
   const x = a.split('.').map(Number), y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
   return 0;
+}
+
+/** Une tuile de l'écran : un sujet, son titre, son contenu. */
+function Tile(props: ParentProps<{ title: string; hint?: string; class?: string }>) {
+  return (
+    <section class={`panel nf-tile ${props.class ?? ''}`}>
+      <div class="nf-h"><h2>{props.title}</h2><Show when={props.hint}><p class="hint">{props.hint}</p></Show></div>
+      {props.children}
+    </section>
+  );
 }
 
 export function NewServer() {
@@ -164,152 +174,149 @@ export function NewServer() {
     <>
       <div class="page-h"><div><h1>Nouveau serveur</h1><p class="lede">Il sera prêt en quelques instants ; le premier démarrage télécharge Minecraft.</p></div></div>
       <form class="new-form" ref={form} onSubmit={submit} novalidate>
-        <section class="panel nf-id">
-        <div class="field">
-          <div><label for="n-name">Nom</label><div class="hint">Affiché dans Craftarr et comme message d’accueil du serveur.</div></div>
-          <div class="ctl"><input id="n-name" class="input" maxLength={48} required value={name()} onInput={(e) => setName(e.currentTarget.value)} placeholder="Survie entre amis" /></div>
-        </div>
-        <div class="field">
-          <div><label id="n-cover">Pochette</label><div class="hint">Générée à partir du nom : un paysage et une technique d’impression. Survolez-la.</div></div>
-          <div class="ctl cover-pick">
-            <Cover seed={slugify(name().trim())} biome={biome()} tech={tech()} class="cover-prev" />
-            <div class="col gap-6">
-              <div class="seg wrap" role="radiogroup" aria-label="Paysage">
-                <For each={BIOMES}>{(b) => <button type="button" role="radio" aria-checked={biome() === b.k} class={biome() === b.k ? 'on' : ''} onClick={() => setBiome(b.k)}>{b.label}</button>}</For>
-              </div>
-              <div class="seg wrap" role="radiogroup" aria-label="Technique">
-                <For each={TECHS}>{(x) => <button type="button" role="radio" aria-checked={tech() === x} class={tech() === x ? 'on' : ''} onClick={() => setTech(x)}>{TECH_LABEL[x]}</button>}</For>
+        <Tile class="nf-id" title="Identité">
+          <div class="field">
+            <div><label for="n-name">Nom</label><div class="hint">Affiché dans Craftarr et comme message d’accueil du serveur.</div></div>
+            <div class="ctl"><input id="n-name" class="input" maxLength={48} required value={name()} onInput={(e) => setName(e.currentTarget.value)} placeholder="Survie entre amis" /></div>
+          </div>
+          <div class="field">
+            <div><label id="n-cover">Pochette</label><div class="hint">Générée à partir du nom : un paysage et une technique d’impression. Survolez-la.</div></div>
+            <div class="ctl cover-pick">
+              <Cover seed={slugify(name().trim())} biome={biome()} tech={tech()} class="cover-prev" />
+              <div class="col gap-6">
+                <div class="seg wrap" role="radiogroup" aria-label="Paysage">
+                  <For each={BIOMES}>{(b) => <button type="button" role="radio" aria-checked={biome() === b.k} class={biome() === b.k ? 'on' : ''} onClick={() => setBiome(b.k)}>{b.label}</button>}</For>
+                </div>
+                <div class="seg wrap" role="radiogroup" aria-label="Technique">
+                  <For each={TECHS}>{(x) => <button type="button" role="radio" aria-checked={tech() === x} class={tech() === x ? 'on' : ''} onClick={() => setTech(x)}>{TECH_LABEL[x]}</button>}</For>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-        </section>
-        <section class="panel nf-src">
-        <div class="nf-grid">
-        <div class="field span">
-          <div><label id="n-src">Source</label><div class="hint">{source() === 'all' ? 'Cherche dans tous les catalogues à la fois. Craftarr installe le loader du modpack, ses mods et ses réglages.' : source() ? `Un modpack ${sourceName(source())} : Craftarr installe son loader, ses mods et ses réglages.` : 'Un serveur Minecraft simple, à compléter ensuite avec des mods ou des plugins.'}</div></div>
-          <div class="ctl">
-            <div class="seg wrap" role="radiogroup" aria-labelledby="n-src">
+        </Tile>
+
+        <div class="nf-main">
+          <Tile title="Source" hint={source() === 'all' ? 'Cherche dans tous les catalogues à la fois. Craftarr installe le loader du modpack, ses mods et ses réglages.' : source() ? `Un modpack ${sourceName(source())} : Craftarr installe son loader, ses mods et ses réglages.` : 'Un serveur Minecraft simple, à compléter ensuite avec des mods ou des plugins.'}>
+            <div class="seg wrap" role="radiogroup" aria-label="Source">
               <button type="button" role="radio" aria-checked={source() === ''} class={source() === '' ? 'on' : ''} onClick={() => chooseSource('')}>Sans modpack</button>
               <For each={[{ id: 'all', name: 'Tous les modpacks' }, ...packSources()]}>{(x) => <button type="button" role="radio" aria-checked={source() === x.id} class={source() === x.id ? 'on' : ''} onClick={() => chooseSource(x.id)}>{x.name}</button>}</For>
             </div>
-          </div>
-        </div>
-        <Show when={source()}>
-          <div class="nf-pack span" classList={{ picked: !!pack() }}>
-          <div class="field field-wide">
-            <div><label>Modpack</label><div class="hint">Les mods marqués « client seulement » ne sont pas installés sur le serveur.</div></div>
-            <div class="ctl">
-              <CatalogSearch source={source() as Source} type="modpack" selected={pack()?.id} onPick={pickPack} onAll={() => chooseSource('all')} />
-            </div>
-          </div>
-          <Show when={pack()}>
-            <div class="field field-wide nf-sheet"><div><label>Présentation</label></div><div class="ctl"><ProjectSheet source={pack()!.source} id={pack()!.id} /></div></div>
-            <div class="field field-wide nf-sheet"><div><label>Mods inclus</label></div><div class="ctl"><PackMods mods={info()?.mods} loading={packVersions.loading || content.loading} error={content.error ? (content.error as Error).message : undefined} /></div></div>
+          </Tile>
+
+          <Show when={!source()}>
+            <Tile title="Type">
+              <div class="kinds" role="radiogroup" aria-label="Type">
+                <For each={KINDS}>
+                  {(x) => (
+                    <button type="button" role="radio" class="kind" aria-checked={kind() === x.k} classList={{ on: kind() === x.k }}
+                      onClick={() => pickKind(x.k, x.min)}><b>{x.label}</b><span>{x.hint}</span></button>
+                  )}
+                </For>
+              </div>
+            </Tile>
           </Show>
-          </div>
-        </Show>
-        <Show when={source()}>
-          <div class="field">
-            <div><label for="n-pver">Version du pack</label><div class="hint nf-pick">{pack()?.title ?? 'Choisissez un modpack dans la liste.'}</div></div>
-            <div class="ctl">
-              <select id="n-pver" class="input" onChange={(e) => setPackVer(e.currentTarget.value)} disabled={!pack() || packVersions.loading}>
-                <Show when={packList().length} fallback={<option value="">{pack() && packVersions.loading ? 'Chargement…' : '—'}</option>}>
-                  <For each={packList()}>{(v) => (
-                    <option value={v.id} selected={v.id === chosenVer()}>{v.number}{v.mc?.length ? ` · Minecraft ${v.mc.join(', ')}` : ''}{v.loaders?.length ? ` · ${v.loaders.map((l) => LOADER_LABEL[l] ?? l).join(', ')}` : ''}{v.channel !== 'release' ? ` · ${v.channel}` : ''}</option>
-                  )}</For>
+
+          {/* au-dessus de la liste des modpacks : visibles sans descendre */}
+          <Tile title="Version et options">
+            <div class="nf-fields">
+              <Show when={source()} fallback={
+                <div class="field span">
+                  <div><label for="n-ver">Version de Minecraft</label><div class="hint">{loader() ? 'Seulement celles que ce type prend en charge. Le serveur garde ensuite cette version, dont ses mods dépendent.' : '« Dernière version » suit les nouvelles sorties à chaque recréation du serveur.'}</div></div>
+                  <div class="ctl">
+                    <select id="n-ver" class="input" value={version()} onChange={(e) => setVersion(e.currentTarget.value)}>
+                      <option value="">Dernière version{available()[0] ? ` (${available()[0]!.id})` : ''}</option>
+                      <For each={available()}>{(v) => <option value={v.id}>{v.id} · Java {v.java}</option>}</For>
+                    </select>
+                    <Show when={versions.error}><small class="faint">{(versions.error as Error).message} Seule la dernière version est proposée.</small></Show>
+                  </div>
+                </div>
+              }>
+                <div class="field">
+                  <div><label for="n-pver">Version du pack</label><div class="hint nf-pick">{pack()?.title ?? 'Choisissez un modpack dans la liste.'}</div></div>
+                  <div class="ctl">
+                    <select id="n-pver" class="input" onChange={(e) => setPackVer(e.currentTarget.value)} disabled={!pack() || packVersions.loading}>
+                      <Show when={packList().length} fallback={<option value="">{pack() && packVersions.loading ? 'Chargement…' : '—'}</option>}>
+                        <For each={packList()}>{(v) => (
+                          <option value={v.id} selected={v.id === chosenVer()}>{v.number}{v.mc?.length ? ` · Minecraft ${v.mc.join(', ')}` : ''}{v.loaders?.length ? ` · ${v.loaders.map((l) => LOADER_LABEL[l] ?? l).join(', ')}` : ''}{v.channel !== 'release' ? ` · ${v.channel}` : ''}</option>
+                        )}</For>
+                      </Show>
+                    </select>
+                    <Show when={packVersions.error}><small class="faint">{(packVersions.error as Error).message}</small></Show>
+                  </div>
+                </div>
+                <div class="field">
+                  <div><label id="n-more">Options</label><div class="hint">Modifiables ensuite dans les réglages, sauf la graine.</div></div>
+                  <div class="ctl"><button class="btn" type="button" aria-expanded={more()} aria-labelledby="n-more" onClick={() => setMore(!more())}><Icon name={more() ? 'chevD' : 'chevR'} size="sm" />{more() ? 'Masquer' : 'Graine, accès, joueurs…'}</button></div>
+                </div>
+              </Show>
+            </div>
+            <Show when={more() || !source()}>
+              <div class="nf-fields nf-opts">
+                <div class="field">
+                  <div><label for="n-seed">Graine</label><div class="hint">Vide : monde aléatoire.</div></div>
+                  <div class="ctl"><input id="n-seed" class="input mono" maxLength={64} value={seed()} onInput={(e) => setSeed(e.currentTarget.value)} placeholder="aléatoire" /></div>
+                </div>
+                <div class="field">
+                  <div><label for="n-slots">Joueurs max.</label><div class="hint">Vide : 20 joueurs.</div></div>
+                  <div class="ctl"><input id="n-slots" class="input mono" type="number" min={1} max={1000} value={slots()} onInput={(e) => setSlots(e.currentTarget.value)} placeholder="20" /></div>
+                </div>
+                <Show when={canPregen()}>
+                  <div class="field">
+                    <div><label for="n-pre">Prégénération</label><div class="hint">Le terrain est créé d’avance, quand personne ne joue : plus de ralentissement en explorant.</div></div>
+                    <div class="ctl"><select id="n-pre" class="input" value={pregen()} onChange={(e) => setPregen(Number(e.currentTarget.value))}>
+                      <option value={0}>Non</option><option value={1000}>1 000 blocs autour du centre</option><option value={2500}>2 500 blocs</option><option value={5000}>5 000 blocs</option>
+                    </select></div>
+                  </div>
                 </Show>
-              </select>
-              <Show when={packVersions.error}><small class="faint">{(packVersions.error as Error).message}</small></Show>
-            </div>
-          </div>
-        </Show>
-        <Show when={!source()}>
-        <div class="field field-wide span">
-          <div><label id="n-kind">Type</label></div>
-          <div class="ctl kinds" role="radiogroup" aria-labelledby="n-kind">
-            <For each={KINDS}>
-              {(x) => (
-                <button type="button" role="radio" class="kind" aria-checked={kind() === x.k} classList={{ on: kind() === x.k }}
-                  onClick={() => pickKind(x.k, x.min)}><b>{x.label}</b><span>{x.hint}</span></button>
-              )}
-            </For>
-          </div>
-        </div>
-        <div class="field span">
-          <div><label for="n-ver">Version de Minecraft</label><div class="hint">{loader() ? 'Seulement celles que ce type prend en charge. Le serveur garde ensuite cette version, dont ses mods dépendent.' : '« Dernière version » suit les nouvelles sorties à chaque recréation du serveur.'}</div></div>
-          <div class="ctl">
-            <select id="n-ver" class="input" value={version()} onChange={(e) => setVersion(e.currentTarget.value)}>
-              <option value="">Dernière version{available()[0] ? ` (${available()[0]!.id})` : ''}</option>
-              <For each={available()}>{(v) => <option value={v.id}>{v.id} · Java {v.java}</option>}</For>
-            </select>
-            <Show when={versions.error}><small class="faint">{(versions.error as Error).message} Seule la dernière version est proposée.</small></Show>
-          </div>
-        </div>
-        </Show>
-        <Show when={source()}>
-        <div class="field">
-          <div><label id="n-more">Options</label><div class="hint">Modifiables ensuite dans les réglages, sauf la graine.</div></div>
-          <div class="ctl"><button class="btn sm" type="button" aria-expanded={more()} aria-labelledby="n-more" onClick={() => setMore(!more())}><Icon name={more() ? 'chevD' : 'chevR'} size="sm" />{more() ? 'Masquer' : 'Graine, accès, joueurs…'}</button></div>
-        </div>
-        </Show>
-        <Show when={more() || !source()}>
-          <div class="field">
-            <div><label for="n-seed">Graine</label><div class="hint">Vide : monde aléatoire.</div></div>
-            <div class="ctl"><input id="n-seed" class="input mono" maxLength={64} value={seed()} onInput={(e) => setSeed(e.currentTarget.value)} placeholder="aléatoire" /></div>
-          </div>
-          <div class="field">
-            <div><label for="n-slots">Joueurs max.</label></div>
-            <div class="ctl"><input id="n-slots" class="input mono" type="number" min={1} max={1000} value={slots()} onInput={(e) => setSlots(e.currentTarget.value)} placeholder="20" /></div>
-          </div>
-          <div class="field">
-            <div><label>Accès</label></div>
-            <div class="ctl col gap-3">
-              <label class="check"><input type="checkbox" checked={wl()} onChange={(e) => setWl(e.currentTarget.checked)} /> Liste blanche : seuls les joueurs que vous ajoutez peuvent rejoindre</label>
-              <label class="check"><input type="checkbox" checked={offline()} onChange={(e) => setOffline(e.currentTarget.checked)} /> Accepter les comptes non vérifiés par Mojang (n’importe qui peut alors prendre n’importe quel pseudo)</label>
-            </div>
-          </div>
-          <Show when={canPregen()}>
-            <div class="field">
-              <div><label for="n-pre">Prégénération</label><div class="hint">Le terrain est créé d’avance, quand personne ne joue : plus de ralentissement en explorant.</div></div>
-              <div class="ctl"><select id="n-pre" class="input" value={pregen()} onChange={(e) => setPregen(Number(e.currentTarget.value))}>
-                <option value={0}>Non</option><option value={1000}>1 000 blocs autour du centre</option><option value={2500}>2 500 blocs</option><option value={5000}>5 000 blocs</option>
-              </select></div>
-            </div>
-          </Show>
+                <Show when={source()}>
+                  <div class="field span">
+                    <div><label>Mises à jour</label></div>
+                    <div class="ctl"><label class="check"><input type="checkbox" checked={autoUp()} onChange={(e) => setAutoUp(e.currentTarget.checked)} /> Mettre à jour le modpack tout seul, quand personne ne joue</label></div>
+                  </div>
+                </Show>
+                <div class="field span">
+                  <div><label>Accès</label></div>
+                  <div class="ctl">
+                    <label class="check"><input type="checkbox" checked={wl()} onChange={(e) => setWl(e.currentTarget.checked)} /> Liste blanche : seuls les joueurs que vous ajoutez peuvent rejoindre</label>
+                    <label class="check"><input type="checkbox" checked={offline()} onChange={(e) => setOffline(e.currentTarget.checked)} /> Accepter les comptes non vérifiés par Mojang (n’importe qui peut alors prendre n’importe quel pseudo)</label>
+                  </div>
+                </div>
+              </div>
+            </Show>
+          </Tile>
+
           <Show when={source()}>
-            <div class="field">
-              <div><label>Mises à jour</label></div>
-              <div class="ctl"><label class="check"><input type="checkbox" checked={autoUp()} onChange={(e) => setAutoUp(e.currentTarget.checked)} /> Mettre à jour le modpack tout seul, quand personne ne joue</label></div>
+            <div class="nf-pack" classList={{ picked: !!pack() }}>
+              <Tile title="Modpack" hint="Les mods marqués « client seulement » ne sont pas installés sur le serveur.">
+                <CatalogSearch source={source() as Source} type="modpack" selected={pack()?.id} onPick={pickPack} onAll={() => chooseSource('all')} />
+              </Tile>
+              <Show when={pack()}>
+                <Tile class="nf-sheet" title="Présentation"><ProjectSheet source={pack()!.source} id={pack()!.id} /></Tile>
+                <Tile class="nf-mods" title="Mods inclus"><PackMods mods={info()?.mods} loading={packVersions.loading || content.loading} error={content.error ? (content.error as Error).message : undefined} /></Tile>
+              </Show>
             </div>
           </Show>
-        </Show>
         </div>
-        </section>
-        <section class="panel nf-res">
-        <div class="field">
-          <div><label for="n-ram">Mémoire</label><div class="hint">{info()?.n ? `${info()!.n} mods sur le serveur : ${adviseRam(info()!.n) / 1024} Go conseillés.` : source() ? 'Un modpack demande souvent 6 à 10 Go.' : '2 à 4 Go suffisent pour un petit serveur Vanilla ou Paper.'}</div></div>
-          <div class="ctl">
-            <select id="n-ram" class="input" value={ram()} onChange={(e) => { setRamSet(true); setRam(Number(e.currentTarget.value)); }}>
-              <For each={RAM}>{(r) => <option value={r}>{r / 1024} Go</option>}</For>
-            </select>
+
+        <Tile class="nf-res" title="Ressources">
+          <div class="field">
+            <div><label for="n-ram">Mémoire</label><div class="hint">{info()?.n ? `${info()!.n} mods sur le serveur : ${adviseRam(info()!.n) / 1024} Go conseillés.` : source() ? 'Un modpack demande souvent 6 à 10 Go.' : '2 à 4 Go suffisent pour un petit serveur Vanilla ou Paper.'}</div></div>
+            <div class="ctl">
+              <select id="n-ram" class="input" value={ram()} onChange={(e) => { setRamSet(true); setRam(Number(e.currentTarget.value)); }}>
+                <For each={RAM}>{(r) => <option value={r}>{r / 1024} Go</option>}</For>
+              </select>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <div><label for="n-port">Port</label><div class="hint">Vide : le premier port libre à partir de 25565.</div></div>
-          <div class="ctl"><input id="n-port" class="input mono" inputMode="numeric" value={port()} onInput={(e) => setPort(e.currentTarget.value)} placeholder="auto" /></div>
-        </div>
-        <div class="field">
-          <div><label for="n-start">Démarrer</label></div>
-          <div class="ctl"><label class="check"><input id="n-start" type="checkbox" checked={start()} onChange={(e) => setStart(e.currentTarget.checked)} /> Démarrer le serveur dès qu’il est prêt</label></div>
-        </div>
-        <Show when={error()}><p class="auth-err" role="alert"><Icon name="alert" size="sm" />{error()}</p></Show>
-        <div class="new-foot">
-          <button class="btn primary" type="submit" disabled={busy() || !name().trim() || (!!source() && !pack())}>
+          <div class="field">
+            <div><label for="n-port">Port</label><div class="hint">Vide : le premier port libre à partir de 25565.</div></div>
+            <div class="ctl"><input id="n-port" class="input mono" inputMode="numeric" value={port()} onInput={(e) => setPort(e.currentTarget.value)} placeholder="auto" /></div>
+          </div>
+          <label class="check"><input id="n-start" type="checkbox" checked={start()} onChange={(e) => setStart(e.currentTarget.checked)} /> Démarrer le serveur dès qu’il est prêt</label>
+          <Show when={error()}><p class="auth-err" role="alert"><Icon name="alert" size="sm" />{error()}</p></Show>
+          <div class="nf-foot"><button class="btn primary nf-go" type="submit" disabled={busy() || !name().trim() || (!!source() && !pack())}>
             <Icon name="plus" size="sm" />{busy() ? 'Création…' : 'Créer le serveur'}
-          </button>
-        </div>
-        </section>
+          </button></div>
+        </Tile>
       </form>
     </>
   );
