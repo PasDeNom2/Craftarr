@@ -155,6 +155,7 @@ func serve() error {
 	inst := install.New(st, cas, pool, mgr, runner, mgr.Key(), cfg.CurseForgeKey, log)
 	bk := backup.New(st, mgr, runner, mgr.Key(), cfg.ResticBin, cfg.DataDir, log)
 	inst.BeforeApply = bk.BeforeUpdate
+	mgr.Doctor = inst
 	bk.Events = nt.Sink
 	go bk.Schedule(ctx)
 	go bk.ScheduleOffsite(ctx)

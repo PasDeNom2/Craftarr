@@ -18,6 +18,7 @@ Description: Ticking entity
 
 java.lang.NullPointerException: Cannot invoke "x" because "y" is null
 	at java.base/java.util.Objects.requireNonNull(Objects.java:233) ~[?:?]
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.common.asm.RuntimeDistCleaner.processClassWithFlags(RuntimeDistCleaner.java:60) ~[loader-4.0.45.jar%2359!/:4.0] {}
 	at TRANSFORMER/minecraft@1.21.1/net.minecraft.world.entity.Entity.tick(Entity.java:10) ~[server-1.21.1.jar%23142!/:?]
 	at TRANSFORMER/create@6.0.4/com.simibubi.create.Foo.tick(Foo.java:12) ~[create-1.21.1.jar%23142!/:?]
 `

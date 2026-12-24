@@ -1,4 +1,5 @@
 /* Connaissances de Minecraft utiles à la console : commandes proposées, codes couleur, erreurs connues. */
+import type { components } from '../api/schema';
 
 /** Commandes de base : nom, puis forme des arguments (« joueur » déclenche la liste des connectés). */
 export const COMMANDS: [string, string][] = [
@@ -52,26 +53,55 @@ export function styled(text: string): { t: string; c: string }[] {
   return out;
 }
 
-const RULES: { re: RegExp; skip?: RegExp; hint: (m: RegExpExecArray) => string }[] = [
-  { re: /UnsupportedClassVersionError(?:.*class file version (\d+)\.0)?/, hint: (m) => {
+// mod : le serveur suit aussi ces erreurs et sait quels mods sont en cause (issueText) ; ici, seule la ligne est expliquée
+const RULES: { re: RegExp; skip?: RegExp; mod?: boolean; hint: (m: RegExpExecArray) => string }[] = [
+  { mod: true, re: /UnsupportedClassVersionError(?:.*class file version (\d+)\.0)?/, hint: (m) => {
     const java = { 61: 17, 65: 21, 69: 25 }[m[1] ?? ''];
     return java ? `Mauvaise version de Java : un mod exige Java ${java}. Retirez-le, ou choisissez une version de Minecraft qui l’utilise.` : 'Mauvaise version de Java : un mod demande une version plus récente que celle du serveur.';
   } },
-  { re: /Missing or unsupported mandatory dependencies|Mod loading has failed/i, hint: () => 'Un mod manque ou n’est pas dans la bonne version. L’espace Contenu liste les dépendances manquantes.' },
-  { re: /Found duplicate mods|Duplicate mods found|DuplicateModsFoundException|Mod ID .* is provided by multiple/i, hint: () => 'Le même mod est présent en double. Retirez l’ancien fichier dans l’espace Contenu.' },
-  { re: /Incompatible mods? (?:found|set)|requires .* which is missing/i, skip: /\b(recommends|suggests)\b/i, hint: () => 'Un mod requis manque ou n’est pas dans la bonne version : la ligne indique lequel.' },
-  { re: /MixinApplyError|Caused by: \S*InvalidInjectionException|Mixin apply(?: for mod \S+)? failed/, skip: /\/WARN\]/, hint: () => 'Conflit entre deux mods. C’est souvent un mod ajouté à la main, ou une version que le modpack ne prévoit pas.' },
+  { mod: true, re: /Missing or unsupported mandatory dependencies/i, hint: () => 'Un mod manque ou n’est pas dans la bonne version. L’espace Contenu liste les dépendances manquantes.' },
+  { mod: true, re: /Found duplicate mods|Duplicate mods found|DuplicateModsFoundException|Mod ID .* is provided by multiple/i, hint: () => 'Le même mod est présent en double. Retirez l’ancien fichier dans l’espace Contenu.' },
+  { mod: true, re: /Incompatible mods? (?:found|set)|requires .* which is missing/i, skip: /\b(recommends|suggests)\b/i, hint: () => 'Un mod requis manque ou n’est pas dans la bonne version : la ligne indique lequel.' },
+  { mod: true, re: /MixinApplyError|Caused by: \S*InvalidInjectionException|Mixin apply(?: for mod \S+)? failed/, skip: /\/WARN\]/, hint: () => 'Conflit entre deux mods. C’est souvent un mod ajouté à la main, ou une version que le modpack ne prévoit pas.' },
   { re: /OutOfMemoryError|Could not reserve enough space for .* object heap/, hint: () => 'Mémoire insuffisante. Augmentez la mémoire du serveur dans ses réglages.' },
   { re: /FAILED TO BIND TO PORT|Address already in use/i, hint: () => 'Port déjà utilisé par un autre programme. Changez-le dans les réglages du serveur.' },
-  { re: /Attempted to load class net\/minecraft\/client|Dist\.CLIENT|invalid dist DEDICATED_SERVER/i, hint: () => 'Un mod fait pour le jeu seulement (affichage, shaders…) est installé sur le serveur. Retirez-le.' },
+  { mod: true, re: /Failed to create mod instance|has failed to load correctly|Could not execute entrypoint stage/, hint: () => 'Ce mod n’arrive pas à se charger sur le serveur.' },
   { re: /Failed to (?:download|install) .*(?:neoforge|forge|fabric)|Failed to run (?:neo)?forge installer/i, hint: () => 'L’installation du loader a échoué, souvent à cause du réseau. Redémarrez le serveur pour réessayer.' },
 ];
 
-/** Explication d'une ligne de console, si l'erreur est connue. */
-export function diagnose(raw: string): string | undefined {
+/** Explication d'une ligne de console, si l'erreur est connue ; mod : le serveur en nomme les mods de son côté. */
+export function diagnose(raw: string): { text: string; mod: boolean } | undefined {
   for (const r of RULES) {
     const m = r.re.exec(raw);
-    if (m && !r.skip?.test(raw)) return r.hint(m);
+    if (m && !r.skip?.test(raw)) return { text: r.hint(m), mod: !!r.mod };
   }
   return undefined;
+}
+
+export type Issue = components['schemas']['Issue'];
+type ModRef = components['schemas']['ModRef'];
+
+/** « Nom (fichier.jar) », au mieux de ce qui est connu. */
+const modName = (m: ModRef) => {
+  const n = m.name || m.id;
+  return n && m.file ? `${n} (${m.file})` : n || m.file || '';
+};
+const names = (l: ModRef[] | null | undefined) => {
+  const all = [...new Set((l ?? []).map(modName).filter(Boolean))];
+  return all.length > 8 ? [...all.slice(0, 8), '…'].join(', ') : all.join(', ');
+};
+
+/** Phrase d'un problème trouvé par le serveur dans la console, avec les mods concernés. */
+export function issueText(i: Issue): string {
+  const l = names(i.mods), many = (i.mods?.length ?? 0) > 1;
+  switch (i.kind) {
+    case 'disabled': return many ? `Mods désactivés par Craftarr, car ils ne fonctionnent que dans le jeu et empêchaient le démarrage : ${l}.` : `Mod désactivé par Craftarr, car il ne fonctionne que dans le jeu et empêchait le démarrage : ${l}.`;
+    case 'client': return many ? `Ces mods ne fonctionnent que dans le jeu, pas sur un serveur : ${l}. Désactivez-les dans l’espace Contenu.` : `Ce mod ne fonctionne que dans le jeu, pas sur un serveur : ${l}. Désactivez-le dans l’espace Contenu.`;
+    case 'missing': return `${names(i.needs)} manque ou n’est pas dans la bonne version. Demandé par : ${l}. L’espace Contenu peut l’ajouter.`;
+    case 'conflict': return `Ces mods sont incompatibles entre eux : ${l}. Retirez l’un des deux.`;
+    case 'duplicate': return `Le même mod est présent en double : ${l}. Retirez l’ancien fichier dans l’espace Contenu.`;
+    case 'java': return l ? `Java ${i.java ?? ''} est exigé par : ${l}. Retirez ce mod, ou choisissez une version de Minecraft qui l’utilise.` : `Un mod exige Java ${i.java ?? ''}. Retirez-le, ou choisissez une version de Minecraft qui l’utilise.`;
+    case 'mixin': return `Conflit avec un autre mod ou avec cette version du jeu : ${l}. C’est souvent un mod ajouté à la main.`;
+    default: return many ? `Ces mods n’arrivent pas à se charger : ${l}. La console en donne la raison.` : `Ce mod n’arrive pas à se charger : ${l}. La console en donne la raison.`;
+  }
 }

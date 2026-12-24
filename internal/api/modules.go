@@ -134,6 +134,9 @@ func (s *Server) registerDiag() {
 		if err != nil {
 			return nil, diagErr(err)
 		}
+		for i := range c.Issues {
+			c.Issues[i].Mods = s.inst.Identify(sv.ID, c.Issues[i].Mods)
+		}
 		return &struct{ Body diag.Content }{*c}, nil
 	})
 

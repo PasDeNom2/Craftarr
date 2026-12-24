@@ -58,7 +58,7 @@ func (c *CAS) Complete(ctx context.Context, t *Target) error {
 	for len(missing) > 0 { // un mod remis peut en demander d'autres
 		added := false
 		for i, j := range infos {
-			if j == nil || !slices.ContainsFunc(missing, func(m Missing) bool { return j.provides(m.ID) }) {
+			if j == nil || !slices.ContainsFunc(missing, func(m Missing) bool { return j.Provides(m.ID) }) {
 				continue
 			}
 			t.Files = append(t.Files, t.Skipped[i])
@@ -72,8 +72,12 @@ func (c *CAS) Complete(ctx context.Context, t *Target) error {
 	return nil
 }
 
-func (j *JarInfo) provides(id string) bool {
-	return slices.ContainsFunc(j.IDs, func(x string) bool { return depID(x) == depID(id) })
+// SameID : même identifiant, aux tirets et à la casse près.
+func SameID(a, b string) bool { return depID(a) == depID(b) }
+
+// Provides : le jar contient ce mod, directement ou dans un jar imbriqué.
+func (j *JarInfo) Provides(id string) bool {
+	return slices.ContainsFunc(j.IDs, func(x string) bool { return SameID(x, id) })
 }
 
 // Provider cherche sur Modrinth le mod qui fournit l'identifiant id : d'abord parmi les dépendances que déclarent
@@ -104,7 +108,7 @@ func (m *Modrinth) Provider(ctx context.Context, c *CAS, id string, versions []s
 		if err != nil {
 			return nil
 		}
-		if j := ReadJar(c.Path(sha), loader); j == nil || !j.provides(id) {
+		if j := ReadJar(c.Path(sha), loader); j == nil || !j.Provides(id) {
 			return nil
 		}
 		return &Meta{Source: "modrinth", ProjectID: p.ID, Name: p.Title}

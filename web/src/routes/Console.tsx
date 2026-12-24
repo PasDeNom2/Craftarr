@@ -2,20 +2,23 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-j
 import { api, problemMessage } from '../api/client';
 import { isUp, type Status } from '../lib/fleet';
 import { connected, onLive, subscribe } from '../lib/live';
-import { diagnose, styled, suggest } from '../lib/mc';
+import { diagnose, issueText, styled, suggest } from '../lib/mc';
 import { Icon } from '../ui/Icon';
 
 const ROW = 20; // hauteur d'une ligne (px), identique à .ln
 const MAX = 10000; // lignes gardées côté client, comme le tampon du serveur
 
-type Line = { t: string; lv: string; src: string; m: string; cls: string; hint?: string };
+type Line = { t: string; lv: string; src: string; m: string; cls: string; hint?: string; mod?: boolean };
 
 // « [12:00:01] [Server thread/INFO]: message » (format des serveurs Minecraft)
 const RE = /^\[(\d\d:\d\d:\d\d)\] \[([^\]]*?)\/?(INFO|WARN|ERROR|FATAL|DEBUG)?\]:? ?(.*)$/;
 
 function parse(raw: string): Line {
   const l = split(raw);
-  if (l.cls === 'ERROR' || l.cls === 'WARN' || !l.t) l.hint = diagnose(raw); // seules les alertes et les traces sont examinées
+  if (l.cls === 'ERROR' || l.cls === 'WARN' || !l.t) { // seules les alertes et les traces sont examinées
+    const d = diagnose(raw);
+    l.hint = d?.text; l.mod = d?.mod;
+  }
   return l;
 }
 
@@ -46,6 +49,9 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
   const [cmd, setCmd] = createSignal('');
   // erreurs connues repérées depuis le dernier lancement du serveur
   const [hints, setHints] = createSignal<string[]>([]);
+  // ce que le serveur a compris de la console : il connaît les mods et leurs fichiers
+  const issues = createMemo(() => (props.status.issues ?? []).map((i) => ({ text: issueText(i), done: i.kind === 'disabled' })));
+  const known = () => [...issues(), ...hints().map((text) => ({ text, done: false }))];
   const [closed, setClosed] = createSignal<string[]>([]);
   const [sel, setSel] = createSignal(0);
   const [quiet, setQuiet] = createSignal(false); // propositions masquées (Échap, historique)
@@ -96,7 +102,7 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
         const l = parse(incoming[k]!);
         lines.push(l);
         if (l.m.includes('Starting the Minecraft server...')) { setHints([]); setClosed([]); }
-        else if (l.hint && !hints().includes(l.hint)) setHints([...hints(), l.hint].slice(-4));
+        else if (l.hint && !l.mod && !hints().includes(l.hint)) setHints([...hints(), l.hint].slice(-4));
       }
       last = Math.max(last, seq + incoming.length - 1);
       if (lines.length > MAX) lines = lines.slice(lines.length - MAX);
@@ -157,9 +163,9 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
           {connected() ? `${count()} lignes · en direct` : 'reconnexion…'}
         </span>
       </div>
-      <For each={hints().filter((h) => !closed().includes(h))}>{(h) => (
-        <div class="console-hint" role="status"><Icon name="wand" size="sm" /><span>{h}</span>
-          <button class="btn ghost icon sm" type="button" aria-label="Masquer" onClick={() => setClosed([...closed(), h])}><Icon name="x" size="sm" /></button></div>
+      <For each={known().filter((h) => !closed().includes(h.text))}>{(h) => (
+        <div class="console-hint" role="status"><Icon name={h.done ? 'check' : 'wand'} size="sm" /><span>{h.text}</span>
+          <button class="btn ghost icon sm" type="button" aria-label="Masquer" onClick={() => setClosed([...closed(), h.text])}><Icon name="x" size="sm" /></button></div>
       )}</For>
       <div class="vscroll" ref={box} onScroll={onScroll} tabIndex={0} aria-label="Sortie de la console" role="log">
         <div class="spacer" style={{ height: `${count() * ROW}px` }}>

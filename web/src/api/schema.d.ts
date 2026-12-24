@@ -2371,6 +2371,8 @@ export interface components {
             readonly $schema?: string;
             /** Format: int64 */
             at: number;
+            /** @description Problèmes connus et mods en cause */
+            issues?: components["schemas"]["Issue"][] | null;
             /** @enum {string} */
             kind: "crash" | "log";
             name: string;
@@ -3023,6 +3025,18 @@ export interface components {
             message: string;
             solutions: string[] | null;
         };
+        Issue: {
+            /**
+             * Format: int64
+             * @description Version de Java demandée (kind : java)
+             */
+            java?: number;
+            /** @enum {string} */
+            kind: "client" | "missing" | "conflict" | "duplicate" | "java" | "mixin" | "failed" | "disabled";
+            mods: components["schemas"]["ModRef"][] | null;
+            /** @description Mods demandés (kind : missing) */
+            needs?: components["schemas"]["ModRef"][] | null;
+        };
         Item: {
             /** Format: int64 */
             count: number;
@@ -3373,6 +3387,12 @@ export interface components {
             /** @description Fichiers faits pour le jeu seulement, inutiles sur un serveur */
             clientOnly: string[] | null;
             missing: components["schemas"]["MissingMod"][] | null;
+        };
+        ModRef: {
+            /** @description Fichier du dossier des mods */
+            file?: string;
+            id?: string;
+            name?: string;
         };
         ModUpdate: {
             file: string;
@@ -4152,6 +4172,7 @@ export interface components {
             asleep?: boolean;
             detail?: string;
             id: string;
+            issues?: components["schemas"]["Issue"][] | null;
             players?: components["schemas"]["Players"];
             progress?: components["schemas"]["Progress"];
             restartNeeded?: boolean;

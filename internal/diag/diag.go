@@ -55,6 +55,7 @@ type Content struct {
 	Text      string   `json:"text"`
 	Truncated bool     `json:"truncated"`
 	Summary   *Summary `json:"summary,omitempty"`
+	Issues    []Issue  `json:"issues,omitempty" doc:"Problèmes connus et mods en cause"`
 }
 
 // List : rapports et journaux du serveur, du plus récent au plus ancien.
@@ -155,6 +156,11 @@ func Read(dir, name string) (*Content, error) {
 	if r.Kind == "crash" {
 		c.Summary = Summarize(c.Text)
 	}
+	var scan Scanner
+	for l := range strings.Lines(c.Text) {
+		scan.Line(strings.TrimRight(l, "\r\n"))
+	}
+	c.Issues = scan.Issues()
 	return c, nil
 }
 
@@ -165,7 +171,7 @@ var (
 	excRe   = regexp.MustCompile(`^(?:Caused by:\s*)?(?:[a-z_][\w$]*\.)+[A-Z][\w$]*(?::\s.*|:)?$`)
 	excName = regexp.MustCompile(`(Exception|Error|Throwable)(:|$)`)
 	frameRe = regexp.MustCompile(`^\s*at\s+(.+)$`)
-	layerRe = regexp.MustCompile(`^(?:TRANSFORMER|MC-BOOTSTRAP|PLUGIN)/([^/@]+)@[^/]*/`)
+	layerRe = regexp.MustCompile(`^(TRANSFORMER|MC-BOOTSTRAP|PLUGIN)/([^/@]+)@[^/]*/`)
 	jarRe   = regexp.MustCompile(`(?i)~?\[([^/\]]+?\.jar)[^\]]*\]`)
 	coreJar = regexp.MustCompile(`(?i)^(server|minecraft|forge|neoforge|paper|purpur|spigot|bukkit|fabric-loader|quilt-loader)([-_.]|$)`)
 	loader  = regexp.MustCompile(`(?i)^[a-z0-9_-]+//`)
@@ -213,11 +219,11 @@ func Summarize(text string) *Summary {
 // guilty : mod désigné par une ligne de pile, vide pour Minecraft, Java et les loaders.
 func guilty(frame string) string {
 	if m := layerRe.FindStringSubmatch(frame); m != nil { // Java 17+ : TRANSFORMER/modid@1.2.3/pkg.Classe…
-		id := strings.ToLower(m[1])
-		if coreModules[id] || strings.HasPrefix(id, "java.") || strings.HasPrefix(id, "jdk.") {
+		id := strings.ToLower(m[2])
+		if m[1] == "MC-BOOTSTRAP" || coreModules[id] || strings.HasPrefix(id, "java.") || strings.HasPrefix(id, "jdk.") {
 			return ""
 		}
-		return m[1]
+		return m[2]
 	}
 	if m := jarRe.FindStringSubmatch(frame); m != nil && !coreJar.MatchString(m[1]) && !strings.HasPrefix(m[1], "?") {
 		cls := loader.ReplaceAllString(frame, "")

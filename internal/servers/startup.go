@@ -1,0 +1,191 @@
+package servers
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/craftarr/craftarr/v2/internal/diag"
+)
+
+// Démarrages ratés : la console désigne les mods en cause ; ceux qui ne servent que dans le jeu sont désactivés et
+// le serveur repart.
+
+// Doctor connaît les fichiers des mods d'un serveur (service d'installation).
+type Doctor interface {
+	// Identify complète des mods désignés par la console : nom et fichier, quand ils se trouvent.
+	Identify(id string, mods []diag.ModRef) []diag.ModRef
+	// Removable : ceux qui peuvent être désactivés sans rien casser d'autre.
+	Removable(id string, mods []diag.ModRef) []diag.ModRef
+	Disable(ctx context.Context, id string, mods []diag.ModRef) (done []diag.ModRef)
+}
+
+const maxAside = 40 // mods désactivés pour un même démarrage
+
+// scanLine lit une ligne de console (appelé sous r.mu).
+func (r *runtime) scanLine(line string) {
+	if launchLine.MatchString(line) { // nouveau lancement
+		r.scan = diag.Scanner{}
+		r.refreshIssues()
+	} else if r.scan.Line(line) {
+		r.refreshIssues()
+	}
+}
+
+// refreshIssues publie les problèmes trouvés, et cherche les mods encore inconnus (appelé sous r.mu).
+func (r *runtime) refreshIssues() {
+	old := r.status.Issues
+	r.status.Issues = nil
+	if len(r.aside) > 0 {
+		r.status.Issues = append(r.status.Issues, diag.Issue{Kind: diag.Disabled, Mods: slices.Clone(r.aside)})
+	}
+	var unknown []diag.ModRef
+	for _, i := range r.scan.Issues() {
+		for _, l := range [][]diag.ModRef{i.Mods, i.Needs} {
+			for k, m := range l {
+				if x, ok := r.known[m]; ok {
+					l[k] = x
+				} else if m.Name == "" || m.File == "" {
+					unknown = append(unknown, m)
+				}
+			}
+		}
+		r.status.Issues = append(r.status.Issues, i)
+	}
+	if len(old)+len(r.status.Issues) > 0 {
+		r.publishState()
+	}
+	if len(unknown) > 0 && !r.identifying && r.m.Doctor != nil {
+		r.identifying = true
+		go func() {
+			time.Sleep(time.Second) // les lignes suivantes en disent souvent plus
+			r.mu.Lock()
+			unknown = unknown[:0]
+			for _, i := range r.scan.Issues() {
+				for _, m := range append(i.Mods, i.Needs...) {
+					if _, ok := r.known[m]; !ok && (m.Name == "" || m.File == "") {
+						unknown = append(unknown, m)
+					}
+				}
+			}
+			r.mu.Unlock()
+			found := r.m.Doctor.Identify(r.srv.ID, unknown)
+			r.mu.Lock()
+			r.learn(unknown, found)
+			r.identifying = false
+			r.refreshIssues()
+			r.mu.Unlock()
+		}()
+	}
+}
+
+func (r *runtime) learn(asked, found []diag.ModRef) {
+	if r.known == nil || len(r.known) > 1000 {
+		r.known = map[diag.ModRef]diag.ModRef{}
+	}
+	for i, m := range asked {
+		r.known[m] = found[i]
+	}
+}
+
+// autopsy relit la console d'un démarrage raté : le flux en direct peut avoir manqué les dernières lignes. finish est
+// appelé sous r.mu avec les mods qui ont empêché le démarrage, si Craftarr n'y a pas remédié.
+func (r *runtime) autopsy(cid string, since, died time.Time, finish func(blame []diag.ModRef)) {
+	ctx, cancel := context.WithTimeout(r.m.ctx, 15*time.Second)
+	defer cancel()
+	var scan diag.Scanner
+	r.m.dk.Logs(ctx, cid, -1, since, func(at time.Time, line string) {
+		if at.After(died.Add(50 * time.Millisecond)) { // Docker l'a déjà relancé
+			cancel()
+			return
+		}
+		scan.Line(cleanLine(line))
+	})
+	var client, blame []diag.ModRef
+	for _, i := range scan.Issues() {
+		if i.Kind == diag.Mixin { // pas toujours fatal
+			continue
+		}
+		found := r.m.Doctor.Identify(r.srv.ID, i.Mods)
+		r.mu.Lock()
+		r.learn(i.Mods, found)
+		r.mu.Unlock()
+		blame = append(blame, found...)
+		if i.Kind == diag.Client {
+			client = append(client, found...)
+		}
+	}
+	if len(client) > 0 {
+		client = r.m.Doctor.Removable(r.srv.ID, client)
+	}
+	r.mu.Lock()
+	r.autopsying = false
+	if r.status.State != Crashed && r.status.State != Starting { // arrêté ou supprimé entre-temps
+		r.mu.Unlock()
+		return
+	}
+	r.scan = scan
+	r.refreshIssues()
+	if len(client) == 0 || len(r.aside) >= maxAside {
+		finish(blame)
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	r.setAside(client, func() { finish(blame) })
+}
+
+func (r *runtime) setAside(mods []diag.ModRef, failed func()) {
+	giveUp := func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.status.State == Crashed || r.status.State == Starting {
+			failed()
+		}
+	}
+	id := r.srv.ID
+	_, release, err := r.m.Hold(r.m.ctx, id, "Un mod du jeu empêche le démarrage : il est désactivé.")
+	if err != nil {
+		r.m.log.Warn("mods du jeu", "serveur", id, "err", err)
+		giveUp()
+		return
+	}
+	done := r.m.Doctor.Disable(r.m.ctx, id, mods)
+	r.mu.Lock()
+	r.aside = append(r.aside, done...)
+	r.keepAside = true
+	for _, m := range done {
+		r.ring.add("[Craftarr] " + modLabel(m) + " ne fonctionne que dans le jeu : mod désactivé (" + m.File + "), le serveur redémarre.")
+	}
+	r.scheduleFlush()
+	r.mu.Unlock()
+	r.m.log.Info("mods du jeu désactivés", "serveur", id, "mods", len(done))
+	release(len(done) > 0)
+}
+
+func modLabel(m diag.ModRef) string {
+	for _, s := range []string{m.Name, m.ID, m.File} {
+		if s != "" {
+			return s
+		}
+	}
+	return "?"
+}
+
+// blameText : phrase affichée quand des mods ont empêché le démarrage.
+func blameText(mods []diag.ModRef) string {
+	var names []string
+	for _, m := range mods {
+		if n := modLabel(m); n != "?" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return "Le serveur n'a pas pu démarrer : la console en donne la raison."
+	}
+	if len(names) > 4 {
+		names = append(names[:4], "…")
+	}
+	return "Le serveur n'a pas pu démarrer. En cause : " + strings.Join(names, ", ") + "."
+}

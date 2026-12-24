@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/craftarr/craftarr/v2/internal/diag"
 	"github.com/craftarr/craftarr/v2/internal/docker"
 	"github.com/craftarr/craftarr/v2/internal/events"
 	"github.com/craftarr/craftarr/v2/internal/hub"
@@ -76,8 +77,10 @@ type Status struct {
 	// RestartNeeded : des réglages modifiés s'appliqueront au prochain démarrage.
 	RestartNeeded bool `json:"restartNeeded,omitempty"`
 	// Asleep : mis en veille faute de joueurs (processus figé si le serveur tourne, arrêté sinon).
-	Asleep  bool     `json:"asleep,omitempty"`
-	Players *Players `json:"players,omitempty"` // connus seulement quand le serveur tourne
+	Asleep bool `json:"asleep,omitempty"`
+	// Issues : problèmes lus dans la console depuis le dernier lancement, avec les mods en cause.
+	Issues  []diag.Issue `json:"issues,omitempty"`
+	Players *Players     `json:"players,omitempty"` // connus seulement quand le serveur tourne
 }
 
 // Players : joueurs connectés, tenus à jour par les lignes « joined/left the game » de la console
@@ -134,6 +137,9 @@ type Manager struct {
 	// StayAwake : le serveur ne doit pas se mettre en veille pour l'instant (pré-génération en cours).
 	StayAwake func(id string) bool
 
+	// Doctor remédie aux démarrages empêchés par un mod (à fixer avant Run).
+	Doctor Doctor
+
 	// Events reçoit démarrages, arrêts et plantages (à fixer avant Run ; ne doit pas bloquer).
 	Events events.Sink
 }
@@ -184,6 +190,13 @@ type runtime struct {
 	watch     map[*regexp.Regexp]chan string // lignes attendues (WaitLine)
 	meter     meter                          // relevé des mesures par minute (metrics.go)
 	adopting  bool                           // synchronisation en cours : un serveur déjà en marche n'est pas un démarrage
+
+	scan        diag.Scanner // problèmes connus lus dans la console (startup.go)
+	known       map[diag.ModRef]diag.ModRef
+	identifying bool
+	autopsying  bool
+	aside       []diag.ModRef // mods désactivés par Craftarr depuis que l'utilisateur a lancé le serveur
+	keepAside   bool          // le prochain Start vient de Craftarr
 
 	saveMu sync.Mutex // suspension des écritures du monde (saves.go) ; jamais pris sous mu
 	saves  int
@@ -435,7 +448,7 @@ func (m *Manager) onEvent(e docker.Event) {
 		if s := e.Actor.Attributes["exitCode"]; exitCodeRe.MatchString(s) {
 			code, _ = strconv.Atoi(s)
 		}
-		r.onDie(code)
+		r.onDie(code, at)
 	case e.Action == "destroy":
 		if r.container == e.Actor.ID {
 			r.container = ""
@@ -448,14 +461,30 @@ func (m *Manager) onEvent(e docker.Event) {
 
 // onDie : arrêt demandé, arrêt propre (commande stop), ou plantage. Plusieurs plantages rapprochés
 // suspendent le redémarrage automatique au lieu de boucler indéfiniment.
-func (r *runtime) onDie(code int) {
+func (r *runtime) onDie(code int, at time.Time) {
 	r.stopLogs()
 	if r.rc != nil {
 		r.rc.Close()
 		r.rc = nil
 	}
+	started := time.UnixMilli(r.status.StartedAt)
 	r.status.StartedAt = 0
 	if r.status.State == Stopped { // fin déjà constatée par settle : événement tardif
+		return
+	}
+	examine := r.status.State == Starting && r.jvm && !r.stopping && !r.oom && !r.autopsying && r.m.Doctor != nil &&
+		slices.Contains([]string{"FORGE", "NEOFORGE", "FABRIC", "QUILT"}, serverType(&r.srv))
+	if examine && code == 0 { // des loaders se terminent sans code d'erreur : « stop », ou démarrage raté ?
+		r.autopsying = true
+		go r.autopsy(r.container, started, at, func(blame []diag.ModRef) {
+			r.srv.DesiredRunning = false
+			go r.forgetDesired()
+			if len(blame) == 0 {
+				r.setState(Stopped, "")
+				return
+			}
+			r.setState(Crashed, blameText(blame))
+		})
 		return
 	}
 	if r.stopping || code == 0 || code == 143 || code == 130 {
@@ -497,6 +526,10 @@ func (r *runtime) onDie(code int) {
 		detail += " Redémarrage automatique…"
 	}
 	r.setState(Crashed, detail)
+	if examine {
+		r.autopsying = true
+		go r.autopsy(r.container, started, at, func([]diag.ModRef) {})
+	}
 }
 
 // stopGrace : quand la machine s'éteint, Docker arrête les serveurs et Craftarr ensemble. L'arrêt d'un serveur
@@ -601,6 +634,9 @@ func (r *runtime) addLine(at time.Time, line string) {
 	r.ring.add(line)
 	r.logLast = at
 	r.playerLine(at, line)
+	if at.UnixMilli() >= r.status.StartedAt { // les dernières lignes du lancement précédent sont parfois relues
+		r.scanLine(line)
+	}
 	for re, ch := range r.watch {
 		if m := re.FindString(line); m != "" {
 			select {
@@ -1167,6 +1203,11 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	}
 	r.mu.Lock()
 	r.dies = nil
+	if !r.keepAside {
+		r.aside = nil
+	}
+	r.keepAside, r.scan, r.known = false, diag.Scanner{}, nil
+	r.refreshIssues()
 	r.setState(Starting, "")
 	r.mu.Unlock()
 	if err := m.dk.StartContainer(ctx, cid); err != nil {

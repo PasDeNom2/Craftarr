@@ -1,10 +1,10 @@
 /* Espace « Diagnostic » : rapports de plantage et journaux, partage sur mclo.gs, analyse spark. */
-import { For, Show, createEffect, createResource, createSignal, on, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup } from 'solid-js';
 import { api, problemMessage } from '../api/client';
 import type { components } from '../api/schema';
 import { can, type ServerDTO } from '../lib/fleet';
 import { activeTask, applyTask, onTask } from '../lib/tasks';
-import { diagnose } from '../lib/mc';
+import { diagnose, issueText } from '../lib/mc';
 import { ConfirmButton, copyText, fmtBytes, toast, val } from '../ui/bits';
 import { Icon } from '../ui/Icon';
 
@@ -29,7 +29,13 @@ export function Diagnostics(props: { s: ServerDTO }) {
     return data;
   });
   const text = () => (doc.loading ? undefined : val(doc));
-  const known = () => { for (const l of (text()?.text ?? '').split('\n')) { const h = diagnose(l); if (h) return h; } return undefined; };
+  // les mods en cause d'abord ; sinon, la première erreur connue du fichier
+  const known = createMemo(() => {
+    const l = (text()?.issues ?? []).map(issueText);
+    if (l.length) return l;
+    for (const x of (text()?.text ?? '').split('\n')) { const h = diagnose(x); if (h) return [h.text]; }
+    return [];
+  });
   const [shared, setShared] = createSignal<Shared>();
   const [busy, setBusy] = createSignal(false);
   const open = (n: string) => { setShared(); setName(n); };
@@ -126,10 +132,10 @@ export function Diagnostics(props: { s: ServerDTO }) {
               <dl class="kv diag-sum">
                 <Show when={x().description}><dt>Description</dt><dd>{x().description}</dd></Show>
                 <Show when={x().exception}><dt>Erreur</dt><dd class="mono">{x().exception}</dd></Show>
-                <Show when={x().mod}><dt>Mod probablement en cause</dt><dd><span class="tag warn">{x().mod}</span></dd></Show>
+                <Show when={x().mod && !text()?.issues?.length}><dt>Mod probablement en cause</dt><dd><span class="tag warn">{x().mod}</span></dd></Show>
               </dl>
             )}</Show>
-            <Show when={known()}><div class="console-hint"><Icon name="wand" size="sm" /><span>{known()}</span></div></Show>
+            <For each={known()}>{(h) => <div class="console-hint"><Icon name="wand" size="sm" /><span>{h}</span></div>}</For>
             <Show when={text()?.truncated}><p class="faint editor-note">Fichier long : seuls les 2 premiers Mio sont affichés.</p></Show>
             <pre class="diag-text" tabIndex={0}>{text()?.text ?? 'Chargement…'}</pre>
           </Show>
