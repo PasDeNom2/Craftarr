@@ -1,0 +1,10 @@
+*
+!cmd
+!internal
+!web
+!go.mod
+!go.sum
+!VERSION
+web/node_modules
+web/dist
+web/openapi.json

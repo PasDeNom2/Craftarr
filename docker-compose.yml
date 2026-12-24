@@ -1,16 +1,55 @@
-# Deux installations sur la même machine (production et développement) : chacune dans son dossier,
-# avec son .env → COMPOSE_PROJECT_NAME, CRAFTARR_NAME et UI_PORT différents (voir README).
+# Craftarr : deux services. Les serveurs Minecraft et le routeur de sous-domaines sont créés par Craftarr.
+# Deux installations sur la même machine : chacune dans son dossier, avec des valeurs différentes pour
+# COMPOSE_PROJECT_NAME, CRAFTARR_NAME et UI_PORT dans son .env.
 
 # Journaux plafonnés : sans limite, ils remplissent le disque au fil des mois
 x-logging: &logging
   driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
+  options: { max-size: "10m", max-file: "3" }
 
 services:
+  craftarr:
+    build: .
+    container_name: ${CRAFTARR_NAME:-craftarr}
+    restart: unless-stopped
+    logging: *logging
+    stop_grace_period: 20s
+    # utilisateur propriétaire du dossier de données sur l'hôte
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    ports:
+      - "${UI_PORT:-1024}:8080"
+    environment:
+      - CRAFTARR_DATA=/data
+      - DOCKER_HOST=tcp://docker-proxy:2375
+      - CRAFTARR_NAME=${CRAFTARR_NAME:-craftarr}
+      # version figée de l'image itzg/minecraft-server (vide : la plus récente)
+      - MINECRAFT_IMAGE_VERSION=${MINECRAFT_IMAGE_VERSION:-}
+      - TZ=${TZ:-UTC}
+      # langue des messages envoyés dans le jeu et sur Discord : fr ou en (l'interface suit chaque navigateur)
+      - CRAFTARR_LANG=${CRAFTARR_LANG:-fr}
+      # facultatif : clé d'API CurseForge (sinon, saisie dans l'interface, chiffrée en base)
+      - CURSEFORGE_API_KEY=${CURSEFORGE_API_KEY:-}
+      - CRAFTARR_LOG_FORMAT=${CRAFTARR_LOG_FORMAT:-text}
+      # HTTPS derrière un proxy inverse : mettre à true pour lire X-Forwarded-Proto / X-Forwarded-For
+      - CRAFTARR_TRUST_PROXY=${CRAFTARR_TRUST_PROXY:-false}
+    volumes:
+      # dossier des données ; son chemin sur l'hôte est détecté tout seul
+      - ./${CRAFTARR_DATA_DIR:-craftarr-data}:/data
+      # données de l'ancienne version (Craftarr 2.x), jamais modifiées : l'écran d'accueil propose de les reprendre
+      - ./${CRAFTARR_V1_DIR:-data}:/v1:ro
+    depends_on:
+      - docker-proxy
+    networks:
+      - craftarr-net
+      - docker-proxy
+
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.4.1
+    container_name: ${CRAFTARR_NAME:-craftarr}-docker-proxy
     restart: unless-stopped
     logging: *logging
     volumes:
@@ -21,7 +60,7 @@ services:
       - NETWORKS=1
       - INFO=1
       - POST=1
-      - EVENTS=0
+      - EVENTS=1   # réagit aux événements Docker au lieu d'interroger en boucle
       - EXEC=0
       - VOLUMES=0
       - SERVICES=0
@@ -39,85 +78,8 @@ services:
     networks:
       - docker-proxy
 
-  backend:
-    build: ./backend
-    container_name: ${CRAFTARR_NAME:-craftarr}-backend
-    restart: unless-stopped
-    logging: *logging
-    stop_grace_period: 15s
-    environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - DATA_PATH=/data
-      - DOCKER_HOST=tcp://docker-proxy:2375
-      - CRAFTARR_NETWORK=${CRAFTARR_NAME:-craftarr}
-      # Fuseau horaire des tâches planifiées (cron) — écrit par setup.sh / setup.bat d'après l'hôte
-      - TZ=${TZ:-UTC}
-      # Le chemin hôte de data/ est détecté automatiquement ; à n'imposer qu'en cas de besoin
-      - HOST_DATA_PATH=${HOST_DATA_PATH:-}
-      # Réglages optionnels, lus depuis le .env (voir .env.example)
-      - CURSEFORGE_API_KEY=${CURSEFORGE_API_KEY:-}
-      - MODRINTH_API_KEY=${MODRINTH_API_KEY:-}
-      - UPDATE_CHECK_INTERVAL_HOURS=${UPDATE_CHECK_INTERVAL_HOURS:-6}
-      - BACKUP_INTERVAL_HOURS=${BACKUP_INTERVAL_HOURS:-6}
-      - BACKUP_KEEP=${BACKUP_KEEP:-8}
-      - MINECRAFT_IMAGE_VERSION=${MINECRAFT_IMAGE_VERSION:-}
-      - NOTIFY_WEBHOOK_URL=${NOTIFY_WEBHOOK_URL:-}
-    volumes:
-      - ./data:/data
-    depends_on:
-      - docker-proxy
-    networks:
-      - craftarr-net
-      - docker-proxy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      # Le premier démarrage peut remettre en ordre les droits d'un gros dossier data/
-      start_period: 120s
-      start_interval: 2s
-
-  frontend:
-    build: ./frontend
-    container_name: ${CRAFTARR_NAME:-craftarr}-frontend
-    restart: unless-stopped
-    logging: *logging
-    ports:
-      - "${UI_PORT:-1024}:80"
-    depends_on:
-      backend:
-        condition: service_healthy
-    networks:
-      - craftarr-net
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-      start_interval: 2s
-
-  mc-router:
-    image: itzg/mc-router:1.55.0
-    container_name: ${CRAFTARR_NAME:-craftarr}-mc-router
-    profiles: ["router"]
-    restart: unless-stopped
-    logging: *logging
-    ports:
-      - "${ROUTER_PORT:-25565}:25565"
-    environment:
-      - DOCKER_HOST=tcp://docker-proxy:2375
-    command: ["--in-docker", "--auto-scale-up", "--auto-scale-down=false"]
-    depends_on:
-      - docker-proxy
-    networks:
-      - craftarr-net
-      - docker-proxy
-
 networks:
-  craftarr-net:
+  craftarr-net: # même clé que Craftarr 2.x : Compose refuse sinon de reprendre un réseau existant
     name: ${CRAFTARR_NAME:-craftarr}
     driver: bridge
   docker-proxy:

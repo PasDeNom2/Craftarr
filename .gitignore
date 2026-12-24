@@ -1,14 +1,19 @@
-node_modules
-data/
+# Données et secrets
+/data/
+/craftarr-data/
+/.craftarr-previous/
 *.env
 .env
 
-# Build output
-dist/
-frontend/dist/
+# Construction
+node_modules
+/web/dist/*
+!/web/dist/index.html
+/web/openapi.json
+/v1/data/
+/v1/frontend/dist/
+*.exe
 
-# Local Claude Code config
+# Local
 .claude/
-
-# One-off / local dev scripts
 add_i18n.js

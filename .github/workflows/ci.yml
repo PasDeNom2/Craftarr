@@ -3,47 +3,40 @@ name: CI
 on:
   push:
     branches: [main, dev]
-    tags: ['v*']
+    tags: ['[0-9]*']
   pull_request:
 
 jobs:
-  backend:
-    name: Backend — tests
+  go:
+    name: Serveur — tests
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      - name: Audit des dépendances (prod, high+)
-        run: npm audit --omit=dev --audit-level=high
-      - run: npm run typecheck
-      - run: npm test
+          go-version-file: go.mod
+      - name: Mise en forme
+        run: test -z "$(gofmt -l cmd internal | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test ./...
 
-  frontend:
-    name: Frontend — lint + build
+  web:
+    name: Interface — types, traductions, construction
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - name: Audit des dépendances (prod, high+)
         run: npm audit --omit=dev --audit-level=high
-      - run: npm run lint
-      - run: npm test
+      - run: npm run i18n
       - run: npm run build
 
   docker:
@@ -51,16 +44,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Le tag correspond à backend/VERSION
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: test "$GITHUB_REF_NAME" = "v$(cat backend/VERSION)"
+      - name: L'étiquette correspond à VERSION
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "$(cat VERSION)"
       - name: Installation complète avec setup.sh
         run: ./setup.sh
       - name: L'interface et l'API répondent
         run: |
           curl -fsS http://localhost:1024/ | grep -qi craftarr
-          curl -fsS http://localhost:1024/api/health
-          curl -fsS http://localhost:1024/api/auth/setup-needed | grep -q '"needed":true'
+          curl -fsS http://localhost:1024/api/healthz
+          curl -fsS http://localhost:1024/api/setup | grep -q '"needed":true'
       - name: Relancer setup.sh ne casse rien
         run: ./setup.sh
       - if: failure()

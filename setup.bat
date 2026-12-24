@@ -16,7 +16,7 @@ if errorlevel 1 (
 
 if not exist .env copy .env.example .env >nul
 
-rem Fuseau horaire de Windows (format IANA) pour les taches planifiees, s'il n'est pas deja choisi
+rem Fuseau horaire de Windows (format IANA) pour les automatisations, s'il n'est pas deja choisi
 findstr /r /c:"^TZ=." .env >nul 2>&1
 if errorlevel 1 (
   for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[void][Windows.Globalization.Calendar,Windows.Globalization,ContentType=WindowsRuntime]; (New-Object Windows.Globalization.Calendar).GetTimeZone()" 2^>nul`) do (
@@ -25,28 +25,37 @@ if errorlevel 1 (
   )
 )
 
-if not exist data mkdir data
-
-echo Construction et demarrage de Craftarr (quelques minutes la premiere fois)...
-docker compose up -d --build --wait
+echo Construction de Craftarr (quelques minutes la premiere fois)...
+docker compose build
+if errorlevel 1 goto :fail
+echo Demarrage...
+rem --remove-orphans : retire les conteneurs de l'interface 2.x (leurs donnees ne sont pas touchees)
+docker compose up -d --no-build --wait --remove-orphans
 if errorlevel 1 goto :fail
 
 set "UI_PORT="
 for /f "tokens=2 delims==" %%P in ('findstr /b "UI_PORT=" .env') do set "UI_PORT=%%P"
 if not defined UI_PORT set "UI_PORT=1024"
+for /f "tokens=2 delims=:" %%P in ("%UI_PORT%") do set "UI_PORT=%%P"
 
-echo.
-echo Craftarr est pret : http://localhost:%UI_PORT%
-docker compose exec -T backend wget -qO- http://127.0.0.1:3000/api/auth/setup-needed 2>nul | findstr /c:"\"needed\":true" >nul
+rem Code affiche seulement tant qu'aucun compte n'existe
+set "CODE="
+curl -fs http://localhost:%UI_PORT%/api/setup 2>nul | findstr /c:"\"needed\":true" >nul
 if not errorlevel 1 (
-  echo Jeton pour creer le compte administrateur :
-  docker compose logs --no-log-prefix backend | findstr /c:"Jeton de configuration"
+  for /f "tokens=2 delims==" %%C in ('docker compose logs --no-log-prefix craftarr ^| findstr /r /c:"premier.*=[A-Z0-9]*-[A-Z0-9]*$" ^| powershell -NoProfile -Command "$input | ForEach-Object { 'x=' + $_.Split('=')[-1] } | Select-Object -Last 1"') do set "CODE=%%C"
+)
+echo.
+if defined CODE (
+  echo Craftarr est pret. Creez votre compte : http://localhost:%UI_PORT%/#code=%CODE%
+  echo Code de premier demarrage : %CODE%
+) else (
+  echo Craftarr est pret : http://localhost:%UI_PORT%
 )
 goto :end
 
 :fail
 echo.
-echo L'installation n'a pas abouti. Details : docker compose logs backend
+echo L'installation n'a pas abouti. Details : docker compose logs craftarr
 if not defined CI pause
 exit /b 1
 
