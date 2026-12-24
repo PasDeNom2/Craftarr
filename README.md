@@ -95,4 +95,4 @@ Transmettez les WebSockets (`Upgrade`), `X-Forwarded-Proto` et `X-Forwarded-For`
 
 Go 1.27 et Node 22 au minimum ; commandes et variables dans [docs/04-fonctions.md](docs/04-fonctions.md), architecture dans [docs/03-architecture.md](docs/03-architecture.md).
 
-**Publier une version** : mettre le numéro dans `VERSION`, faire un commit `release: 3.1.0 — titre` (son message devient la note affichée dans l'interface), puis pousser une étiquette du même nom, **sans `v`** : les Craftarr 2.x ne regardent que les étiquettes `vX.Y.Z` et ne sauraient pas installer la version 3.
+**Publier une version** : mettre le numéro dans `VERSION`, faire un commit `release: 3.1.0 — titre` (son message est la note affichée par les versions 3.1.0 et antérieures), pousser une étiquette du même nom, puis publier la release GitHub correspondante : c'est elle que l'interface propose, avec son texte. Étiquette **sans `v`** : les Craftarr 2.x ne regardent que les étiquettes `vX.Y.Z` et ne sauraient pas installer la version 3.
