@@ -187,7 +187,7 @@ func (s *Server) registerDiag() {
 		Description: "Lue dans le monde : à jour de la dernière sauvegarde du monde.",
 	}, func(ctx context.Context, in *struct {
 		ServerID
-		Name string `path:"name" maxLength:"16"`
+		Name string `path:"name" maxLength:"17"`
 	}) (*struct{ Body players.Profile }, error) {
 		if s.players == nil {
 			return nil, errNoDocker

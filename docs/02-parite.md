@@ -67,6 +67,7 @@ Espaces serveur : `overview · console · players · content · world · files �
 | | Historique 48 h (minute) et 30 j (heure) | onglet Métriques | `/s/:slug/overview?range=24h\|7d\|30d` | ⬆️ uPlot, agrégation incrémentale |
 | | Métriques de l'hôte, alerte RAM | assistant | Accueil › Hôte | ⬆️ CPU, RAM et disque de l'hôte toujours visibles |
 | **Joueurs** | Liste, filtres, recherche, tri | onglet Joueurs | `/s/:slug/players?filter=&sort=` | ⬆️ Virtualisée |
+| | Historique d'un joueur (sessions, chat, commandes, morts, succès) | fiche du joueur | fiche du joueur, onglet Historique | ⬆️ Bilan de chaque session, filtres, recherche, repris à l'import |
 | | Vue d'ensemble (KPI, heures de pointe, 30 j) | onglet Joueurs | `/s/:slug/players` (en-tête) | ✅ |
 | | Profil (inventaire, armure, Ender, stats, succès, position, sessions, journal, IP) | panneau | `/s/:slug/players/:name` | ⬆️ URL partageable |
 | | Expulser, avertir, bannir, débannir, op, deop | actions | idem | ✅ |

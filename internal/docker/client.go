@@ -434,14 +434,14 @@ func (c *Client) ListContainers(ctx context.Context, label string) ([]ContainerS
 
 // ---- journaux ----
 
-// Logs suit la sortie d'un conteneur (stdout + stderr) et appelle line pour chaque ligne complète.
+// Logs suit la sortie d'un conteneur (stdout + stderr) et appelle line pour chaque ligne complète, avec l'heure notée par Docker.
 // tail : nombre de lignes passées à relire (0 = aucune, négatif = toutes). Retourne quand le conteneur s'arrête ou ctx expire.
-func (c *Client) Logs(ctx context.Context, id string, tail int, since time.Time, line func(string)) error {
+func (c *Client) Logs(ctx context.Context, id string, tail int, since time.Time, line func(time.Time, string)) error {
 	t := "all"
 	if tail >= 0 {
 		t = strconv.Itoa(tail)
 	}
-	q := url.Values{"follow": {"true"}, "stdout": {"true"}, "stderr": {"true"}, "tail": {t}}
+	q := url.Values{"follow": {"true"}, "stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"}, "tail": {t}}
 	if !since.IsZero() {
 		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
 	}
@@ -457,7 +457,13 @@ func (c *Client) Logs(ctx context.Context, id string, tail int, since time.Time,
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		line(strings.TrimRight(sc.Text(), "\r"))
+		l, at := strings.TrimRight(sc.Text(), "\r"), time.Now()
+		if head, rest, _ := strings.Cut(l, " "); len(head) >= 20 {
+			if t, err := time.Parse(time.RFC3339Nano, head); err == nil {
+				l, at = rest, t
+			}
+		}
+		line(at, l)
 	}
 	return sc.Err()
 }

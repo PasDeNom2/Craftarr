@@ -44,6 +44,7 @@ type Servers interface {
 	Status(id string) (servers.Status, error)
 	Command(id, actor, cmd string) (string, error)
 	PlayerEvents() <-chan servers.PlayerEvent
+	PlayerLines() <-chan servers.PlayerLine
 }
 
 type Service struct {
@@ -65,12 +66,16 @@ type Service struct {
 
 	mu     sync.Mutex
 	online map[string][]string // dernière liste connue, par serveur
+
+	hist *recorder // historique (history.go)
 }
 
 func New(st *store.Store, mgr Servers, log *slog.Logger) *Service {
-	return &Service{st: st, mgr: mgr, log: log, http: &http.Client{Timeout: 8 * time.Second},
+	s := &Service{st: st, mgr: mgr, log: log, http: &http.Client{Timeout: 8 * time.Second},
 		MojangURL: "https://api.mojang.com/users/profiles/minecraft/", online: map[string][]string{},
 		SessionURL: "https://sessionserver.mojang.com/session/minecraft/profile/", skinAllowed: skinHost, headSlots: make(chan struct{}, 4)}
+	s.hist = newRecorder(s)
+	return s
 }
 
 // Run enregistre les arrivées et départs jusqu'à l'annulation.
@@ -78,6 +83,7 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.st.CloseSessions(ctx); err != nil {
 		s.log.Warn("sessions de joueurs", "err", err)
 	}
+	go s.hist.run(ctx)
 	ch := s.mgr.PlayerEvents()
 	for {
 		select {
@@ -315,12 +321,17 @@ func (s *Service) Act(ctx context.Context, srvID, actor, name, action, text stri
 				return fmt.Errorf("%w : %s", ErrFailed, strings.TrimSpace(out))
 			}
 		}
+		s.hist.admin(ctx, srvID, actor, name, action, text)
 		return nil
 	}
 	if action == "kick" || action == "msg" {
 		return ErrNotRunning
 	}
-	return s.offline(ctx, srvID, actor, name, action, text)
+	if err := s.offline(ctx, srvID, actor, name, action, text); err != nil {
+		return err
+	}
+	s.hist.admin(ctx, srvID, actor, name, action, text)
+	return nil
 }
 
 // offline modifie les fichiers de listes d'un serveur arrêté.

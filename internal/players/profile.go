@@ -129,16 +129,44 @@ func (s *Service) Profile(ctx context.Context, srvID, name string) (*Profile, er
 	if !uuidRe.MatchString(p.UUID) {
 		return p, nil
 	}
-	root, err := os.OpenRoot(filepath.Join(dir, level.Name(dir)))
+	read, done, err := worldFiles(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return p, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	// Minecraft 26 range ces dossiers sous players/
-	read := func(paths ...string) ([]byte, time.Time) {
+	defer done()
+	if b, _ := read(statsFiles(p.UUID)...); b != nil {
+		p.Stats = parseStats(b)
+	}
+	if b, _ := read("players/advancements/"+p.UUID+".json", "advancements/"+p.UUID+".json"); b != nil {
+		p.Advancements, p.InProgress = parseAdvancements(b)
+	}
+	if b, at := read(dataFiles(p.UUID)...); b != nil {
+		if f, err := nbt.Decode(b); err == nil {
+			p.Data = parseData(f.Root)
+			p.Data.SavedAt = at.UnixMilli()
+		}
+	}
+	return p, nil
+}
+
+// Minecraft 26 range ces dossiers sous players/
+func statsFiles(uuid string) []string {
+	return []string{"players/stats/" + uuid + ".json", "stats/" + uuid + ".json"}
+}
+func dataFiles(uuid string) []string {
+	return []string{"players/data/" + uuid + ".dat", "playerdata/" + uuid + ".dat"}
+}
+
+// worldFiles ouvre le monde du serveur : read renvoie le premier fichier présent et sa date.
+func worldFiles(dir string) (read func(...string) ([]byte, time.Time), done func(), err error) {
+	root, err := os.OpenRoot(filepath.Join(dir, level.Name(dir)))
+	if err != nil {
+		return nil, nil, err
+	}
+	return func(paths ...string) ([]byte, time.Time) {
 		for _, f := range paths {
 			if fi, err := root.Stat(f); err == nil && fi.Mode().IsRegular() && fi.Size() < 16<<20 {
 				if b, err := root.ReadFile(f); err == nil {
@@ -147,20 +175,7 @@ func (s *Service) Profile(ctx context.Context, srvID, name string) (*Profile, er
 			}
 		}
 		return nil, time.Time{}
-	}
-	if b, _ := read("players/stats/"+p.UUID+".json", "stats/"+p.UUID+".json"); b != nil {
-		p.Stats = parseStats(b)
-	}
-	if b, _ := read("players/advancements/"+p.UUID+".json", "advancements/"+p.UUID+".json"); b != nil {
-		p.Advancements, p.InProgress = parseAdvancements(b)
-	}
-	if b, at := read("players/data/"+p.UUID+".dat", "playerdata/"+p.UUID+".dat"); b != nil {
-		if f, err := nbt.Decode(b); err == nil {
-			p.Data = parseData(f.Root)
-			p.Data.SavedAt = at.UnixMilli()
-		}
-	}
-	return p, nil
+	}, func() { root.Close() }, nil
 }
 
 func top(m map[string]int64, n int) []Count {

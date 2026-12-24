@@ -1,18 +1,13 @@
-/* Fiche d'un joueur : statistiques, progrès et inventaire, lus dans le monde à sa dernière sauvegarde. */
+/* Fiche d'un joueur : historique, puis inventaire, statistiques et progrès lus dans le monde à sa dernière sauvegarde. */
 import { For, Show, createResource, createSignal } from 'solid-js';
 import { api, problemMessage } from '../api/client';
 import type { components } from '../api/schema';
+import { DIST, MODES, label, nb } from '../lib/gamestats';
 import { val } from './bits';
+import { PlayerHistory } from './playerlog';
 
 type Item = components['schemas']['Item'];
 type Count = components['schemas']['Count'];
-const nb = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
-/** « minecraft:diamond_sword » → « Diamond sword » : les noms du jeu restent en anglais. */
-const label = (id: string) => { const s = id.replace(/^[^:]+:/, '').replace(/.*\//, '').replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
-const MODES = ['Survie', 'Créatif', 'Aventure', 'Spectateur'];
-const DIST: Record<string, string> = { walk: 'marche', sprint: 'course', crouch: 'accroupi', swim: 'nage', walk_under_water: 'sous l’eau', walk_on_water: 'sur l’eau', climb: 'escalade', fly: 'vol', aviate: 'élytres', fall: 'chute',
-  boat: 'bateau', minecart: 'wagonnet', horse: 'cheval', pig: 'cochon', strider: 'arpenteur', happy_ghast: 'ghast joyeux' };
-
 function Slots(props: { items: Item[]; count: number; from?: number }) {
   const cells = () => Array.from({ length: props.count }, (_, i) => props.items.find((x) => x.slot === i + (props.from ?? 0)));
   const tip = (x: Item) => [x.name || label(x.id), ...(x.enchants ?? []).map((e) => `${label(e.id)} ${e.level}`), x.damage ? `usure ${x.damage}` : '', x.id].filter(Boolean).join('\n');
@@ -46,7 +41,7 @@ export function PlayerSheet(props: { id: string; name: string }) {
   const p = () => val(res);
   const d = () => p()?.data;
   const st = () => p()?.stats;
-  const [tab, setTab] = createSignal<'inv' | 'stats' | 'adv'>('inv');
+  const [tab, setTab] = createSignal<'hist' | 'inv' | 'stats' | 'adv'>('hist');
   const pos = (v?: number[] | null) => (v?.length === 3 ? v.map((n) => Math.round(n)).join(' ') : '—');
   const eq = () => ['head', 'chest', 'legs', 'feet', 'offhand'].map((k, i) => { const x = d()?.equipment[k]; return x ? { ...x, slot: i } : undefined; }).filter((x): x is Item => !!x);
   return (
@@ -54,7 +49,6 @@ export function PlayerSheet(props: { id: string; name: string }) {
       <Show when={res.error}><div class="note err">{String(res.error?.message ?? res.error)}</div></Show>
       <Show when={!p() && res.loading}><p class="faint">Lecture du monde…</p></Show>
       <Show when={p()}>
-        <Show when={d() || st()} fallback={<p class="faint">Le monde ne contient encore rien sur ce joueur : Minecraft écrit ses données à sa déconnexion et à chaque sauvegarde.</p>}>
           <Show when={d()}>
             <div class="row wrap sheet-h">
               <span class="tag">{MODES[d()!.gameMode] ?? '?'}</span>
@@ -65,8 +59,11 @@ export function PlayerSheet(props: { id: string; name: string }) {
             </div>
           </Show>
           <div class="seg" role="tablist" aria-label="Fiche du joueur">
-            <For each={[['inv', 'Inventaire'], ['stats', 'Statistiques'], ['adv', 'Progrès']] as const}>{([k, l]) => <button type="button" role="tab" aria-selected={tab() === k} class={tab() === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>}</For>
+            <For each={[['hist', 'Historique'], ['inv', 'Inventaire'], ['stats', 'Statistiques'], ['adv', 'Progrès']] as const}>{([k, l]) => <button type="button" role="tab" aria-selected={tab() === k} class={tab() === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>}</For>
           </div>
+          <Show when={tab() === 'hist'}><PlayerHistory id={props.id} name={p()!.name} /></Show>
+          <Show when={tab() !== 'hist' && !d() && !st()}><p class="faint">Le monde ne contient encore rien sur ce joueur : Minecraft écrit ses données à sa déconnexion et à chaque sauvegarde.</p></Show>
+          <Show when={tab() !== 'hist' && (d() || st())}>
           <Show when={tab() === 'inv'}>
             <Show when={d()} fallback={<p class="faint">Inventaire inconnu.</p>}>
               <div class="col gap-6">

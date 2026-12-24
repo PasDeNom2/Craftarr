@@ -85,6 +85,10 @@ func fixture(t *testing.T) string {
 	exec(`INSERT INTO api_keys (id, user_id, name, prefix, hash, scopes_json) VALUES ('k4', 'u-admin', 'portée', 'cra_Sc', ?, '["servers:read"]')`, sha("cra_portee"))
 	exec(`INSERT INTO players (server_id, username, uuid, first_seen, last_seen, playtime_seconds, session_count) VALUES
 		('s-paper', 'Steve', 'uuid-1', '2025-03-02 10:00:00', '2025-04-01 18:30:00', 7200, 4)`)
+	exec(`INSERT INTO player_events (server_id, player_name, type, detail, timestamp) VALUES
+		('s-paper', 'Steve', 'join', NULL, '2025-04-01 18:00:00'), ('s-paper', 'Steve', 'chat', 'salut', '2025-04-01 18:01:00'),
+		('s-paper', 'Steve', 'death', 'Steve was slain by Zombie', '2025-04-01 18:02:00'), ('s-paper', 'Steve', 'kick', 'spam', '2025-04-01 18:29:00'),
+		('s-paper', 'Steve', 'leave', 'Kicked', '2025-04-01 18:30:00'), ('s-paper', 'Steve', 'join', NULL, '2025-04-02 18:00:00')`)
 	exec(`INSERT INTO activity_log (user_id, username, ip, action, server_id, details, created_at) VALUES
 		('u-admin', 'alix', '10.0.0.2', 'server.start', 's-paper', 'ok', '2025-04-01 18:00:00')`)
 	sched := `INSERT INTO schedules (id, server_id, name, trigger_type, cron_expr, interval_mins, event_name, only_if_players, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -304,6 +308,13 @@ func TestImport(t *testing.T) {
 	pl, _ := st.Players(ctx, paper.ID)
 	if len(pl) != 1 || pl[0].Name != "Steve" || pl[0].Playtime != 7_200_000 {
 		t.Fatalf("joueurs = %+v", pl)
+	}
+	evs, _ := st.PlayerEvents(ctx, paper.ID, "steve", store.PlayerEventFilter{Limit: 20})
+	if len(evs) != 7 || evs[2].Type != "leave" || !strings.Contains(string(evs[2].Data), `"durationMs":1800000`) || evs[3].Type != "admin" || evs[4].Detail != "was slain by Zombie" {
+		t.Fatalf("historique de Steve = %+v", evs)
+	}
+	if open, _ := st.OpenPlayerSessions(ctx, paper.ID); len(open) != 0 {
+		t.Fatalf("sessions laissées ouvertes : %v", open)
 	}
 	// double authentification reprise : secret rechiffré, code de secours v1 valable
 	modo, _ = st.UserByName(ctx, "modo")

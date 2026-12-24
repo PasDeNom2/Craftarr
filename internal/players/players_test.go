@@ -38,6 +38,7 @@ func (f *fake) Command(_, _, cmd string) (string, error) {
 	return "ok", nil
 }
 func (f *fake) PlayerEvents() <-chan servers.PlayerEvent { return f.ch }
+func (f *fake) PlayerLines() <-chan servers.PlayerLine   { return nil }
 
 func setup(t *testing.T) (*Service, *fake, *store.Store, string) {
 	ctx := context.Background()

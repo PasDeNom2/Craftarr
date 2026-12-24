@@ -315,7 +315,7 @@ export function Head(props: { name: string }) {
   return (
     <span class="head" aria-hidden="true">
       <canvas ref={cv} width={8} height={8} />
-      <Show when={/^\w{1,16}$/.test(props.name)}>
+      <Show when={/^\.?\w{1,16}$/.test(props.name)}>
         <img src={`/api/players/${props.name}/head`} alt="" class="wait" draggable={false} onLoad={(e) => e.currentTarget.classList.remove('wait')} />
       </Show>
     </span>

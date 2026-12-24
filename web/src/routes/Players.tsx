@@ -113,7 +113,7 @@ export function Players(props: { s: ServerDTO }) {
         <div class="right row">
           <div class="input-wrap pl-q"><Icon name="search" size="sm" /><input class="input" type="search" placeholder="Rechercher un joueur" value={q()} onInput={(e) => setQ(e.currentTarget.value)} aria-label="Rechercher un joueur" /></div>
           <Show when={can(props.s, 'players')}><form class="row pl-add" onSubmit={addWl}>
-            <input class="input mono" placeholder="Pseudo" maxLength={16} value={add()} onInput={(e) => setAdd(e.currentTarget.value)} aria-label="Pseudo à ajouter à la liste blanche" />
+            <input class="input mono" placeholder="Pseudo" maxLength={17} value={add()} onInput={(e) => setAdd(e.currentTarget.value)} aria-label="Pseudo à ajouter à la liste blanche" />
             <button class="btn" type="submit" disabled={!add().trim()}><Icon name="plus" size="sm" /> Liste blanche</button>
           </form></Show>
         </div>

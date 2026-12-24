@@ -9,6 +9,7 @@ import (
 
 	"github.com/craftarr/craftarr/v2/internal/auth"
 	"github.com/craftarr/craftarr/v2/internal/players"
+	"github.com/craftarr/craftarr/v2/internal/store"
 )
 
 const tagPlayers = "Joueurs"
@@ -30,7 +31,7 @@ func (s *Server) registerPlayers() {
 		OperationID: "playerHead", Method: http.MethodGet, Path: "/api/players/{name}/head", Tags: []string{tagPlayers},
 		Summary: "Visage du skin officiel d'un joueur, 8 × 8 pixels (204 : aucun)",
 	}, func(ctx context.Context, in *struct {
-		Name string `path:"name" minLength:"1" maxLength:"16" pattern:"^[A-Za-z0-9_]+$"`
+		Name string `path:"name" minLength:"1" maxLength:"17" pattern:"^\\.?[A-Za-z0-9_]+$"`
 	}) (*iconOutput, error) {
 		if s.players == nil {
 			return nil, errNoDocker
@@ -76,13 +77,47 @@ func (s *Server) registerPlayers() {
 	})
 
 	huma.Register(s.API, huma.Operation{
+		OperationID: "playerHistory", Method: http.MethodGet, Path: "/api/servers/{id}/players/{name}/history", Tags: []string{tagPlayers},
+		Summary:     "Historique d'un joueur : sessions et leur bilan, chat, commandes, morts, succès, actions des administrateurs",
+		Description: "Du plus récent au plus ancien. Page suivante : before et beforeId du dernier événement reçu.",
+	}, func(ctx context.Context, in *struct {
+		ServerID
+		Name     string   `path:"name" minLength:"1" maxLength:"17" pattern:"^\\.?[A-Za-z0-9_]+$"`
+		Types    []string `query:"types" enum:"join,leave,chat,me,command,result,advancement,death,kill,admin" doc:"Séparés par des virgules (vide : tous)"`
+		Q        string   `query:"q" maxLength:"100" doc:"Texte recherché"`
+		Until    int64    `query:"until" minimum:"0" doc:"Jusqu'à cette date (ms)"`
+		Before   int64    `query:"before" minimum:"0"`
+		BeforeID int64    `query:"beforeId" minimum:"0"`
+		Limit    int      `query:"limit" minimum:"1" maximum:"200" default:"100"`
+	}) (*struct{ Body *players.History }, error) {
+		if s.players == nil {
+			return nil, errNoDocker
+		}
+		sv, err := s.access(ctx, in.ID, auth.PermView)
+		if err != nil {
+			return nil, err
+		}
+		h, err := s.players.History(ctx, sv.ID, in.Name, store.PlayerEventFilter{Types: in.Types, Query: in.Q, Until: in.Until,
+			Before: in.Before, BeforeID: in.BeforeID, Limit: in.Limit})
+		if err != nil {
+			return nil, playersErr(err)
+		}
+		if _, err := s.access(ctx, in.ID, auth.PermConsole); err != nil { // adresses IP : pas pour tout le monde
+			for i := range h.Events {
+				h.Events[i].Data.IP = ""
+			}
+		}
+		return &struct{ Body *players.History }{h}, nil
+	})
+
+	huma.Register(s.API, huma.Operation{
 		OperationID: "playerAction", Method: http.MethodPost, Path: "/api/servers/{id}/players/{name}/{action}", Tags: []string{tagPlayers},
 		Summary:       "Agir sur un joueur",
 		Description:   "Serveur en marche : commande RCON, effet immédiat. Serveur arrêté : modification des fichiers de listes (kick et msg exigent un serveur en marche).",
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, in *struct {
 		ServerID
-		Name   string `path:"name" minLength:"1" maxLength:"16" pattern:"^[A-Za-z0-9_]+$"`
+		Name   string `path:"name" minLength:"1" maxLength:"17" pattern:"^\\.?[A-Za-z0-9_]+$"`
 		Action string `path:"action" enum:"whitelist,unwhitelist,op,deop,ban,pardon,kick,msg"`
 		Body   struct {
 			Text string `json:"text,omitempty" maxLength:"200" doc:"Motif (ban, kick) ou message (msg)"`

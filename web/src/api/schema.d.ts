@@ -1454,6 +1454,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{id}/players/{name}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Historique d'un joueur : sessions et leur bilan, chat, commandes, morts, succès, actions des administrateurs
+         * @description Du plus récent au plus ancien. Page suivante : before et beforeId du dernier événement reçu.
+         */
+        get: operations["playerHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{id}/players/{name}/profile": {
         parameters: {
             query?: never;
@@ -2573,6 +2593,16 @@ export interface components {
             /** @description Nom de compte (lettres, chiffres, _ . -) */
             username: string;
         };
+        CurrentSession: {
+            /**
+             * Format: int64
+             * @description Date des statistiques : le jeu les écrit à chaque sauvegarde du monde
+             */
+            asOf?: number;
+            did?: components["schemas"]["Did"];
+            /** Format: int64 */
+            since: number;
+        };
         CustomConfig: {
             /** Format: uri */
             baseUrl: string;
@@ -2628,10 +2658,52 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        Did: {
+            /** @description Outils usés jusqu'à casser */
+            broken: components["schemas"]["Group"];
+            crafted: components["schemas"]["Group"];
+            /**
+             * Format: int64
+             * @description En points de vie
+             */
+            damageDealt: number;
+            /**
+             * Format: int64
+             * @description En points de vie
+             */
+            damageTaken: number;
+            /** Format: int64 */
+            deaths: number;
+            /** @description Mètres parcourus, par moyen */
+            distances: components["schemas"]["Count"][] | null;
+            dropped: components["schemas"]["Group"];
+            killed: components["schemas"]["Group"];
+            killedBy: components["schemas"]["Group"];
+            /** Format: int64 */
+            meters: number;
+            mined: components["schemas"]["Group"];
+            /** @description Autres compteurs du jeu : coffres ouverts, animaux élevés, échanges, nuits… */
+            other: components["schemas"]["Count"][] | null;
+            pickedUp: components["schemas"]["Group"];
+            /** Format: int64 */
+            playerKills: number;
+            /** @description Objets utilisés, blocs posés compris */
+            used: components["schemas"]["Group"];
+        };
         Enchant: {
             id: string;
             /** Format: int64 */
             level: number;
+        };
+        EndState: {
+            dimension: string;
+            /** Format: int64 */
+            gameMode: number;
+            /** Format: double */
+            health: number;
+            pos: number[] | null;
+            /** Format: int64 */
+            xpLevel: number;
         };
         Entry: {
             dir: boolean;
@@ -2687,6 +2759,30 @@ export interface components {
              * @example https://example.com/errors/example
              */
             type: string;
+        };
+        EventData: {
+            /** @description Action faite depuis Craftarr */
+            action?: string;
+            by?: string;
+            did?: components["schemas"]["Did"];
+            /** Format: int64 */
+            durationMs?: number;
+            end?: components["schemas"]["EndState"];
+            /** @description Adresse de connexion (droit console seulement) */
+            ip?: string;
+            killer?: string;
+            /** @description Succès : task, goal ou challenge */
+            level?: string;
+            /** @description Fin déduite : le serveur a redémarré sans annoncer le départ */
+            lost?: boolean;
+            /** @description Position à l'arrivée */
+            pos?: string;
+            /**
+             * Format: int64
+             * @description Début de la session
+             */
+            since?: number;
+            with?: string;
         };
         EventInfo: {
             kind: string;
@@ -2774,6 +2870,11 @@ export interface components {
             userId: string;
             username: string;
         };
+        Group: {
+            top: components["schemas"]["Count"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
         HealthOutputBody: {
             /**
              * Format: uri
@@ -2791,6 +2892,36 @@ export interface components {
             /** Format: int64 */
             uptimeMs: number;
             version: string;
+        };
+        History: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/schemas/History.json
+             */
+            readonly $schema?: string;
+            /** @description Événements par type, sans les filtres */
+            counts: {
+                [key: string]: number;
+            };
+            current?: components["schemas"]["CurrentSession"];
+            events: components["schemas"]["HistoryEvent"][] | null;
+            /**
+             * Format: int64
+             * @description Date du plus ancien événement
+             */
+            first?: number;
+            more: boolean;
+        };
+        HistoryEvent: {
+            /** Format: int64 */
+            at: number;
+            data: components["schemas"]["EventData"];
+            detail: string;
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            type: "join" | "leave" | "chat" | "me" | "command" | "result" | "advancement" | "death" | "kill" | "admin";
         };
         Hit: {
             author: string;
@@ -7628,6 +7759,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListPlayersResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    playerHistory: {
+        parameters: {
+            query?: {
+                /** @description Séparés par des virgules (vide : tous) */
+                types?: ("join" | "leave" | "chat" | "me" | "command" | "result" | "advancement" | "death" | "kill" | "admin")[] | null;
+                /** @description Texte recherché */
+                q?: string;
+                /** @description Jusqu'à cette date (ms) */
+                until?: number;
+                before?: number;
+                beforeId?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"];
                 };
             };
             /** @description Error */

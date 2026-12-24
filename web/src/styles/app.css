@@ -457,3 +457,20 @@ details { interpolate-size: allow-keywords; } details::details-content { height:
 .miss { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 16px; padding: 14px 16px; border-radius: 12px; background: var(--surface-2); } .miss.drop-on { outline: 2px dashed var(--signal); outline-offset: -4px; }
 .miss-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 0 28px; list-style: none; margin: 0; padding: 0; } .miss-l li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .miss-l li > span { display: flex; flex-direction: column; min-width: 0; } .miss-l small, .miss-l b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .miss-l .btn { flex: none; }
+
+/* historique d'un joueur */
+.ph { min-width: 0; } .ph-now { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.ph-date { width: auto; }
+.ph-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: 13px; }
+.ph-list li { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 8px; } .ph-list li:hover { background: var(--hover); }
+.ph-list li.ph-day { margin-top: 10px; padding-bottom: 4px; font-size: 12.5px; font-weight: 500; color: var(--text-2); background: none; } .ph-day::first-letter { text-transform: uppercase; }
+.ph-list time { flex: none; font-size: 12px; } .ph-i { flex: none; color: var(--text-2); align-self: flex-start; padding-top: 2px; }
+.ph-main { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.ph-join .ph-i, .ph-advancement .ph-i { color: var(--ok); } .ph-death .ph-i, .ph-admin .ph-i { color: var(--err); }
+.ph-sum { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; text-align: left; }
+.ph-did { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px 24px; width: 100%; padding: 10px 0 6px; }
+@media (max-width: 900px) { /* le tableau défile sur le côté, pas la fiche */
+  .pl-panel { container-type: inline-size; } .pl-msg .sheet { position: sticky; left: 12px; width: calc(100cqw - 24px); }
+  .ph .right.wrap { margin-left: 0; width: 100%; } .ph .right .input-wrap { flex: 1 1 200px; } .sheet .seg button { padding-inline: 8px; }
+  .ph-list li { gap: 8px; padding-inline: 0; }
+}

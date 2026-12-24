@@ -128,6 +128,8 @@ type Manager struct {
 	ctx       context.Context
 	statsOn   atomic.Bool
 	players   chan PlayerEvent
+	// lignes de console sur les joueurs (playerlog.go)
+	playerLines chan PlayerLine
 
 	// StayAwake : le serveur ne doit pas se mettre en veille pour l'instant (pré-génération en cours).
 	StayAwake func(id string) bool
@@ -165,7 +167,7 @@ type runtime struct {
 	flushing  bool
 	logStop   context.CancelFunc
 	logGen    int       // numéro du flux de journaux en cours
-	logLast   time.Time // réception de la dernière ligne : reprise après une coupure du flux
+	logLast   time.Time // heure de la dernière ligne : reprise après une coupure du flux
 	stopping  bool      // arrêt demandé par Craftarr : la sortie qui suit n'est pas un plantage
 	oom       bool
 	dies      []time.Time
@@ -195,7 +197,7 @@ func New(opt Options, st *store.Store, dk *docker.Client, h *hub.Hub, log *slog.
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{opt: opt, st: st, dk: dk, hub: h, log: log, key: key, epoch: time.Now().UnixMilli(), rt: map[string]*runtime{}, players: make(chan PlayerEvent, 1024)}
+	m := &Manager{opt: opt, st: st, dk: dk, hub: h, log: log, key: key, epoch: time.Now().UnixMilli(), rt: map[string]*runtime{}, players: make(chan PlayerEvent, 1024), playerLines: make(chan PlayerLine, 8192)}
 	h.Watch(statsTopic, func(active bool) {
 		m.statsOn.Store(active)
 		go m.syncAllStats() // hors du verrou du hub
@@ -352,7 +354,7 @@ func (m *Manager) sync(ctx context.Context, boot bool) error {
 				if r.logLast.IsZero() {
 					r.followLogs(1000, time.Time{})
 				} else { // flux coupé (Docker injoignable un moment) : seulement ce qui a été manqué
-					r.followLogs(-1, r.logLast)
+					r.followLogs(-1, r.logLast.Add(time.Nanosecond))
 				}
 			}
 		case info != nil && info.State.Status == "restarting":
@@ -592,12 +594,13 @@ func (r *runtime) stopLogs() {
 	}
 }
 
-func (r *runtime) addLine(line string) {
+func (r *runtime) addLine(at time.Time, line string) {
 	line = cleanLine(line)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ring.add(line)
-	r.logLast = time.Now()
+	r.logLast = at
+	r.playerLine(at, line)
 	for re, ch := range r.watch {
 		if m := re.FindString(line); m != "" {
 			select {
@@ -626,7 +629,8 @@ func (r *runtime) addLine(line string) {
 		}
 		r.uuids[m[1]] = m[2]
 	}
-	if m := joinLine.FindStringSubmatch(line); m != nil && r.status.Players != nil {
+	// une ligne d'avant le démarrage de Craftarr est relue : la liste demandée au serveur en tient déjà compte
+	if m := joinLine.FindStringSubmatch(line); m != nil && r.status.Players != nil && at.UnixMilli() >= r.m.epoch {
 		r.status.Players.Names = slices.DeleteFunc(r.status.Players.Names, func(n string) bool { return n == m[1] })
 		if m[2] == "joined" {
 			r.status.Players.Names = append(r.status.Players.Names, m[1])
@@ -1037,11 +1041,25 @@ func (m *Manager) containerEnv(s *store.Server) []string {
 	if m.opt.TZ != "" {
 		env = append(env, "TZ="+m.opt.TZ)
 	}
+	env = append(env, ownerEnv(os.Getuid(), os.Getgid())...)
 	env = append(env, loaderEnv(s)...)
 	if m.StayAwake == nil || !m.StayAwake(s.ID) {
 		env = append(env, sleepEnv(s)...)
 	}
 	return append(env, settingsEnv(s)...)
+}
+
+// ownerEnv : le serveur écrit ses fichiers avec le compte de Craftarr (PUID, PGID), sinon celui-ci ne pourrait ni les
+// modifier ni les sauvegarder. L'image utilise 1000 par défaut et rend elle-même le dossier au bon compte.
+func ownerEnv(uid, gid int) []string {
+	var env []string
+	if uid > 0 && uid != 1000 {
+		env = append(env, "UID="+strconv.Itoa(uid))
+	}
+	if gid > 0 && gid != 1000 {
+		env = append(env, "GID="+strconv.Itoa(gid))
+	}
+	return env
 }
 
 func (m *Manager) createWith(ctx context.Context, s *store.Server, image string, env []string, cfg string) (string, error) {

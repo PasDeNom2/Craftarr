@@ -43,7 +43,7 @@ func TestLogsDemuxAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	if err := c.Logs(context.Background(), "abc", 10, time.Time{}, func(l string) { got = append(got, l) }); err != nil {
+	if err := c.Logs(context.Background(), "abc", 10, time.Time{}, func(_ time.Time, l string) { got = append(got, l) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "ligne 1" || got[1] != "ligne 2" {

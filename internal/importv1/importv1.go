@@ -122,6 +122,7 @@ func Run(ctx context.Context, st *store.Store, o Options) (*Report, error) {
 		{"droits", r.importGrants},
 		{"clés d'API", r.importKeys},
 		{"joueurs", r.importPlayers},
+		{"historique des joueurs", r.importPlayerEvents},
 		{"automatisations", r.importAutomations},
 		{"journal d'activité", r.importAudit},
 		{"réglages", r.importSettings},
@@ -764,6 +765,85 @@ func (r *run) importPlayers(ctx context.Context) error {
 		r.r.Players++
 	}
 	return rows.Err()
+}
+
+// v1Admin : actions des administrateurs notées dans l'historique d'un joueur v1.
+var v1Admin = map[string]string{"kick": "kick", "warn": "msg", "ban": "ban", "unban": "pardon", "op": "op", "deop": "deop",
+	"whitelist": "whitelist", "whitelist_add": "whitelist", "whitelist_remove": "unwhitelist"}
+
+// importPlayerEvents reprend l'historique de chaque joueur. La durée d'une session se déduit de l'arrivée qui précède.
+func (r *run) importPlayerEvents(ctx context.Context) error {
+	if !r.o.Apply {
+		return nil
+	}
+	var from int64
+	if v, ok := r.mapped(ctx, "player_events", "last"); ok {
+		from, _ = strconv.ParseInt(v, 10, 64)
+	}
+	rows, err := r.v1.QueryContext(ctx, `SELECT id, server_id, player_name, type, coalesce(detail,''), timestamp FROM player_events WHERE id > ? ORDER BY id`, from)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	tx, err := r.st.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	last, joined := from, map[string]int64{}
+	for rows.Next() {
+		var id int64
+		var sid, name, typ, detail string
+		var ts sql.NullString
+		if err := rows.Scan(&id, &sid, &name, &typ, &detail, &ts); err != nil {
+			return err
+		}
+		last = id
+		s, at := r.servers[sid], ms(ts)
+		if s == "" || at == 0 {
+			continue
+		}
+		data, key := map[string]any{}, s+"/"+strings.ToLower(name)
+		switch typ {
+		case "join":
+			joined[key] = at
+		case "leave":
+			if j := joined[key]; j > 0 {
+				data["since"], data["durationMs"] = j, max(0, at-j)
+			}
+			delete(joined, key)
+		case "death":
+			detail = strings.TrimPrefix(detail, name+" ")
+		case "chat", "command", "advancement":
+		default:
+			a := v1Admin[typ]
+			if a == "" {
+				continue
+			}
+			typ, data["action"] = "admin", a
+		}
+		js, _ := json.Marshal(data)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_events (server_id, name, at, type, detail, data) VALUES (?, ?, ?, ?, ?, ?)`,
+			s, name, at, typ, detail, string(js)); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// arrivées sans départ connu : la session n'est plus en cours
+	for key, at := range joined {
+		s, name, _ := strings.Cut(key, "/")
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_events (server_id, name, at, type, data) SELECT ?, coalesce((SELECT name FROM players WHERE server_id = ? AND name = ?), ?), ?, 'leave', '{"lost":true}'`,
+			s, s, name, name, at+1); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO v1_imports (kind, v1_id, v2_id, at) VALUES ('player_events', 'last', ?, ?)
+		ON CONFLICT (kind, v1_id) DO UPDATE SET v2_id = excluded.v2_id, at = excluded.at`, strconv.FormatInt(last, 10), store.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ---- journal d'activité ----

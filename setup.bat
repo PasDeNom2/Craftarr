@@ -42,7 +42,7 @@ rem Code affiche seulement tant qu'aucun compte n'existe
 set "CODE="
 curl -fs http://localhost:%UI_PORT%/api/setup 2>nul | findstr /c:"\"needed\":true" >nul
 if not errorlevel 1 (
-  for /f "tokens=2 delims==" %%C in ('docker compose logs --no-log-prefix craftarr ^| findstr /r /c:"premier.*=[A-Z0-9]*-[A-Z0-9]*$" ^| powershell -NoProfile -Command "$input | ForEach-Object { 'x=' + $_.Split('=')[-1] } | Select-Object -Last 1"') do set "CODE=%%C"
+  for /f "tokens=2 delims==" %%C in ('docker compose logs --no-log-prefix craftarr ^| powershell -NoProfile -Command "$input | Where-Object { $_ -match '=([A-Z0-9]+-[A-Z0-9]+)\s*$' } | ForEach-Object { 'x=' + $Matches[1] } | Select-Object -Last 1"') do set "CODE=%%C"
 )
 echo.
 if defined CODE (

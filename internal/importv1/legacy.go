@@ -73,6 +73,7 @@ var renamed = [][3]string{
 	{"schedules", "interval_minutes", "interval_mins"},
 	{"schedules", "event", "event_name"},
 	{"activity_log", "at", "created_at"},
+	{"player_events", "created_at", "timestamp"},
 }
 
 // expected : colonnes lues par l'import, avec leur valeur quand la v1 ne les connaît pas.
@@ -95,6 +96,7 @@ var expected = map[string][]string{
 	"players": {"server_id TEXT", "username TEXT", "uuid TEXT", "first_seen TEXT", "last_seen TEXT", "playtime_seconds INTEGER DEFAULT 0",
 		"session_count INTEGER DEFAULT 0"},
 	"player_sessions": {"server_id TEXT", "username TEXT", "joined_at TEXT", "left_at TEXT"},
+	"player_events":   {"id INTEGER PRIMARY KEY", "server_id TEXT", "player_name TEXT", "type TEXT", "detail TEXT", "timestamp TEXT"},
 	"schedules": {"id TEXT", "server_id TEXT", "name TEXT", "enabled INTEGER DEFAULT 1", "trigger_type TEXT", "cron_expr TEXT", "interval_mins INTEGER",
 		"event_name TEXT", "only_if_players TEXT DEFAULT 'any'", "steps_json TEXT DEFAULT '[]'", "created_at TEXT"},
 	"activity_log": {"id INTEGER PRIMARY KEY", "user_id TEXT", "username TEXT", "ip TEXT", "action TEXT", "server_id TEXT", "details TEXT", "created_at TEXT"},

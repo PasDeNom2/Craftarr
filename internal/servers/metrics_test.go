@@ -64,3 +64,15 @@ func TestSleepLines(t *testing.T) {
 		t.Fatal("arrêt de mise en veille mal reconnu")
 	}
 }
+
+func TestOwnerEnv(t *testing.T) {
+	if e := ownerEnv(1000, 1000); len(e) != 0 { // conteneurs existants inchangés
+		t.Fatal(e)
+	}
+	if e := ownerEnv(-1, -1); len(e) != 0 {
+		t.Fatal(e)
+	}
+	if e := ownerEnv(1234, 1001); !slices.Equal(e, []string{"UID=1234", "GID=1001"}) {
+		t.Fatal(e)
+	}
+}
