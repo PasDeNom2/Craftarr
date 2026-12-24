@@ -47,7 +47,7 @@ L'import peut aussi se faire en ligne de commande : voir [docs/05-import.md](doc
 
 ## Mettre à jour
 
-Un bouton apparaît dans l'interface quand une version est publiée. Craftarr construit la nouvelle version pendant que l'actuelle tourne, bascule, et remet l'ancienne si la nouvelle ne démarre pas. Les serveurs Minecraft restent en marche.
+Dans **Réglages → Mise à jour** (ou d'un clic sur le numéro de version). Craftarr suit la dernière [release GitHub](https://github.com/PasDeNom2/Craftarr/releases/latest) et la signale dans la barre latérale ; un bouton l'installe. Craftarr construit la nouvelle version pendant que l'actuelle tourne, bascule, et remet l'ancienne si la nouvelle ne démarre pas. Les serveurs Minecraft restent en marche.
 
 À la main : `git pull`, puis `./setup.sh` ou `setup.bat`.
 

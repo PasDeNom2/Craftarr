@@ -78,7 +78,7 @@
   .brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--text); display: grid; place-items: center; }
   .brand-mark i { display: grid; grid-template-columns: repeat(4, 3px); gap: 1.5px; } .brand-mark b { width: 3px; height: 3px; border-radius: 50%; background: var(--inv); opacity: .22; } .brand-mark b.l { opacity: 1; background: var(--led-on); }
   .brand-name { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
-  .brand-ver { margin-left: auto; font: 400 10.5px var(--font-mono); color: var(--text-3); border: 1px solid var(--line); padding: 1px 6px; border-radius: 99px; }
+  .brand-ver { margin-left: auto; font: 400 10.5px var(--font-mono); color: var(--text-3); border: 1px solid var(--line); padding: 1px 6px; border-radius: 99px; } .brand-ver:hover { color: var(--text); border-color: var(--line-strong); } .brand-ver.new { color: var(--signal); border-color: currentColor; }
   .nav-sec { font: 500 11px var(--font-ui); color: var(--text-3); text-transform: uppercase; letter-spacing: .08em; padding: 16px 10px 6px; display: flex; align-items: center; justify-content: space-between; }
   .nav-sec a { text-transform: none; letter-spacing: 0; color: var(--text-3); display: inline-flex; } .nav-sec a:hover { color: var(--text); }
   .nav-item { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--text-2); font-weight: 450; transition: background .15s, color .15s; }

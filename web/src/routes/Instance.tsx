@@ -1,6 +1,7 @@
 /* Réglages de l'instance : mon compte (mot de passe), mes clés d'API, et pour les administrateurs les
    comptes et leurs droits serveur par serveur. Mots de passe générés et clés ne s'affichent qu'une fois. */
-import { For, Show, createResource, createSignal, onCleanup, onMount } from 'solid-js';
+import { useLocation } from '@solidjs/router';
+import { For, Show, createEffect, createResource, createSignal, onCleanup, onMount } from 'solid-js';
 import { api, problemMessage } from '../api/client';
 import type { components } from '../api/schema';
 import { order, servers } from '../lib/fleet';
@@ -825,6 +826,20 @@ const SECTIONS: { k: string; label: string; icon: IconName; intro: string; admin
 export function Instance() {
   const [sec, setSec] = createSignal('me');
   const visible = () => SECTIONS.filter((x) => !x.admin || isAdmin());
+  const loc = useLocation();
+  let list!: HTMLDivElement;
+  // lien vers une section : elle est gardée en place pendant que celles du dessus se remplissent, sauf si l'on défile
+  createEffect(() => {
+    const el = loc.hash.startsWith('#sec-') && document.getElementById(loc.hash.slice(1));
+    if (!el) return;
+    const go = () => el.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const ro = new ResizeObserver(go), stop = () => ro.disconnect();
+    const t = setTimeout(stop, 3000);
+    requestAnimationFrame(go);
+    ro.observe(list);
+    for (const e of ['wheel', 'touchmove', 'keydown', 'pointerdown']) addEventListener(e, stop, { once: true, passive: true });
+    onCleanup(() => { stop(); clearTimeout(t); for (const e of ['wheel', 'touchmove', 'keydown', 'pointerdown']) removeEventListener(e, stop); });
+  });
   onMount(() => {
     const seen = new Map<string, boolean>();
     const io = new IntersectionObserver((es) => {
@@ -832,7 +847,6 @@ export function Instance() {
       const first = visible().find((x) => seen.get(x.k));
       if (first) setSec(first.k);
     }, { rootMargin: '-80px 0px -55% 0px' });
-    if (location.hash === '#sec-update') document.getElementById('sec-update')?.scrollIntoView({ block: 'start' });
     visible().forEach((x) => { const el = document.getElementById(`sec-${x.k}`); if (el) io.observe(el); });
     // en bas de page, la dernière section ne peut pas atteindre le haut : on la désigne quand même
     const bottom = () => { if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) setSec(visible().at(-1)!.k); };
@@ -850,7 +864,7 @@ export function Instance() {
             }}><Icon name={x.icon} size="sm" />{x.label}</a>
           )}</For>
         </nav>
-        <div class="col">
+        <div class="col" ref={list}>
           <For each={visible()}>{(x) => (
             <section class="set-sec" id={`sec-${x.k}`}>
               <h2>{x.label}</h2><p>{x.intro}</p>

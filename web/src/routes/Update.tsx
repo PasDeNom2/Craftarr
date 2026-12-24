@@ -23,6 +23,7 @@ export function UpdatePanel() {
   const running = () => job()?.state === 'running';
   const failed = () => job()?.state === 'failed' && job()!.to === update()!.latest;
   const at = () => STEPS.findIndex(([k]) => k === job()?.step);
+  const day = (d: string) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   const go = async (f: () => Promise<string | undefined>, ok?: () => string | undefined) => {
     setBusy(true);
     const err = await f();
@@ -39,6 +40,11 @@ export function UpdatePanel() {
             <Show when={u().available && !running()} fallback={<Show when={!running()}><span class="faint">{u().checkFailed ? 'Impossible de joindre GitHub pour l’instant.' : 'À jour'}</span></Show>}>
               <span class="tag ok">Version {u().latest} disponible</span></Show>
             <Show when={!running()}><button class="btn ghost sm right" type="button" disabled={busy()} onClick={() => void go(checkUpdate, () => (update()!.available ? undefined : 'Craftarr est à jour'))}><Icon name="restart" size="sm" />Vérifier</button></Show></div>
+          <Show when={u().latest}>
+            <div class="row wrap faint"><span>Dernière release : <span class="mono">{u().latest}</span>{u().publishedAt ? `, publiée le ${day(u().publishedAt)}` : ''}</span>
+              <Show when={u().url}><a class="linkish" href={u().url} target="_blank" rel="noopener noreferrer">Voir sur GitHub</a></Show></div>
+          </Show>
+          <Show when={u().notes && !u().available && !running()}><details><summary>Nouveautés de la version {u().latest}</summary><div class="upd-notes">{u().notes}</div></details></Show>
           <Show when={running()}>
             <ol class="upd-steps" aria-live="polite"><For each={STEPS}>{([, l], i) => <li class={i() < at() ? 'done' : i() === at() ? 'now' : ''} aria-current={i() === at() ? 'step' : undefined}>{l}</li>}</For></ol>
             <p class="faint">{waiting() ? 'Craftarr redémarre, la page se rechargera toute seule.' : 'Vos serveurs Minecraft continuent de tourner. Vous pouvez quitter cette page.'}</p>
@@ -52,7 +58,7 @@ export function UpdatePanel() {
             <Show when={u().notes}><div class="upd-notes">{u().notes}</div></Show>
             <Show when={!u().unsupported} fallback={<p class="faint">{u().unsupported} Pour la mettre à jour, lancez sur la machine : <span class="mono">git pull && ./setup.sh</span></p>}>
               <div class="row wrap"><span class="faint">La nouvelle version est préparée pendant que Craftarr tourne ; seule l’interface s’interrompt quelques secondes.</span>
-                <span class="right"><ConfirmButton label={failed() ? 'Réessayer' : 'Mettre à jour'} confirm="Mettre à jour maintenant" icon="download" disabled={busy()} onConfirm={() => void go(startUpdate)} /></span></div>
+                <span class="right"><ConfirmButton label={failed() ? 'Réessayer' : 'Mettre à jour'} confirm="Mettre à jour maintenant" icon="download" primary disabled={busy()} onConfirm={() => void go(startUpdate)} /></span></div>
             </Show>
           </Show>
         </>

@@ -1,6 +1,6 @@
 // Package selfupdate met Craftarr à jour depuis l'interface.
 //
-// Les versions sont les étiquettes X.Y.Z du dépôt officiel. Craftarr ne peut pas se remplacer lui-même (son
+// La version proposée est la dernière release publiée sur le dépôt GitHub officiel. Craftarr ne peut pas se remplacer lui-même (son
 // arrêt couperait l'opération) : un conteneur temporaire exécute update.sh et note son avancement dans
 // <données>/update, relu par l'interface dès que la nouvelle version répond.
 package selfupdate
@@ -66,6 +66,7 @@ type AppUpdate struct {
 	Available   bool       `json:"available"`
 	Notes       string     `json:"notes"`
 	PublishedAt string     `json:"publishedAt"`
+	URL         string     `json:"url" doc:"Page de la release sur GitHub"`
 	CheckedAt   int64      `json:"checkedAt"`
 	CheckFailed bool       `json:"checkFailed"`
 	Unsupported string     `json:"unsupported" doc:"Pourquoi le bouton n'est pas proposé (vide : il l'est)"`
@@ -73,7 +74,7 @@ type AppUpdate struct {
 	Log         []string   `json:"log"`
 }
 
-type release struct{ version, notes, published string }
+type release struct{ version, notes, published, url string }
 
 type Service struct {
 	Current string // version en service
@@ -114,49 +115,29 @@ func Less(a, b string) bool {
 	return false
 }
 
-var (
-	notesHead = regexp.MustCompile(`(?i)^release\s*:\s*v?[\d.]+\s*(?:[—–-]\s*)?`)
-	notesSign = regexp.MustCompile(`(?im)^(co-authored-by|signed-off-by):.*$`)
-)
-
-// notesOf : message du commit publié, sans son préfixe ni ses signatures.
-func notesOf(msg string) string {
-	return strings.TrimSpace(notesSign.ReplaceAllString(notesHead.ReplaceAllString(msg, ""), ""))
-}
-
-// Check interroge le dépôt. Un échec est retenu dans l'état, l'ancienne réponse reste valable.
+// Check demande la dernière release publiée (ni brouillon, ni préversion). Un échec est retenu dans l'état,
+// l'ancienne réponse reste valable.
 func (s *Service) Check(ctx context.Context) {
 	s.checking.Lock()
 	defer s.checking.Unlock()
-	h := map[string]string{"Accept": "application/vnd.github+json"}
-	var tags []struct{ Name string }
-	err := s.pool.JSON(ctx, http.MethodGet, s.API+"/tags?per_page=100", nil, h, &tags)
-	best := ""
-	for _, t := range tags {
-		if versionRe.MatchString(t.Name) && (best == "" || Less(best, t.Name)) {
-			best = t.Name
-		}
+	var r struct {
+		Tag       string `json:"tag_name"`
+		Body      string `json:"body"`
+		Published string `json:"published_at"`
+		URL       string `json:"html_url"`
 	}
-	s.mu.Lock()
-	rel := s.rel
-	s.mu.Unlock()
-	if err == nil && best != "" && best != rel.version {
-		var c struct {
-			Commit struct {
-				Message   string
-				Committer struct{ Date string }
-			}
-		}
-		if err = s.pool.JSON(ctx, http.MethodGet, s.API+"/commits/"+best, nil, h, &c); err == nil {
-			rel = release{best, notesOf(c.Commit.Message), c.Commit.Committer.Date}
-		}
+	err := s.pool.JSON(ctx, http.MethodGet, s.API+"/releases/latest", nil, map[string]string{"Accept": "application/vnd.github+json"}, &r)
+	if err == nil && !versionRe.MatchString(r.Tag) {
+		err = fmt.Errorf("étiquette de release inattendue : %q", r.Tag)
 	}
 	if err != nil {
 		s.log.Warn("recherche d'une nouvelle version", "err", err)
 	}
 	s.mu.Lock()
-	s.rel, s.checked, s.failed = rel, time.Now(), err != nil
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.checked, s.failed = time.Now(), err != nil; err == nil {
+		s.rel = release{r.Tag, strings.TrimSpace(strings.ReplaceAll(r.Body, "\r\n", "\n")), r.Published, r.URL}
+	}
 }
 
 // Status : version en service, dernière version publiée et mise à jour en cours. La réponse est immédiate ;
@@ -182,7 +163,7 @@ func (s *Service) Status(ctx context.Context) AppUpdate {
 		}()
 	}
 	s.mu.Lock()
-	out := AppUpdate{Current: s.Current, Latest: strings.TrimPrefix(s.rel.version, "v"), Notes: s.rel.notes, PublishedAt: s.rel.published,
+	out := AppUpdate{Current: s.Current, Latest: strings.TrimPrefix(s.rel.version, "v"), Notes: s.rel.notes, PublishedAt: s.rel.published, URL: s.rel.url,
 		CheckFailed: s.failed, Available: s.rel.version != "" && Less(s.Current, s.rel.version), Log: []string{}}
 	if !s.checked.IsZero() {
 		out.CheckedAt = s.checked.UnixMilli()

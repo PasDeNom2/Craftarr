@@ -1442,5 +1442,9 @@
  "Identité": "Identity",
  "Version et options": "Version and options",
  "Vide : 20 joueurs.": "Empty: 20 players.",
- "Ressources": "Resources"
+ "Ressources": "Resources",
+ ", publiée le {0}": ", published on {0}",
+ "Dernière release :": "Latest release:",
+ "Voir sur GitHub": "View on GitHub",
+ "Nouveautés de la version": "What’s new in version"
 }

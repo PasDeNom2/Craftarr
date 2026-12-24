@@ -91,11 +91,11 @@ export async function serverAction(id: string, act: Act) {
 }
 
 /** Bouton qui demande une seconde confirmation (clic puis clic) au lieu d'une boîte de dialogue. */
-export function ConfirmButton(props: { label: string; confirm: string; icon: Parameters<typeof Icon>[0]['name']; onConfirm: () => void; disabled?: boolean }) {
+export function ConfirmButton(props: { label: string; confirm: string; icon: Parameters<typeof Icon>[0]['name']; onConfirm: () => void; disabled?: boolean; primary?: boolean }) {
   const [armed, setArmed] = createSignal(false);
   let t: number | undefined;
   return (
-    <button class={`btn sm${armed() ? ' danger' : ' ghost'}`} type="button" disabled={props.disabled}
+    <button class={`btn sm${armed() ? ' danger' : props.primary ? ' primary' : ' ghost'}`} type="button" disabled={props.disabled}
       onClick={() => {
         if (armed()) { clearTimeout(t); setArmed(false); props.onConfirm(); return; }
         setArmed(true);

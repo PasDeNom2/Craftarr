@@ -24,9 +24,6 @@ func TestVersions(t *testing.T) {
 			t.Errorf("Less(%s, %s) = %v", c.a, c.b, !c.want)
 		}
 	}
-	if n := notesOf("release: v3.1.0 — titre\n\n- a\n\nCo-Authored-By: X <x@y>\n"); n != "titre\n\n- a" {
-		t.Errorf("notes : %q", n)
-	}
 }
 
 // fakeDocker imite les quelques appels employés, avec un conteneur installé par Compose sous labels.
@@ -70,12 +67,8 @@ func fakeDocker(t *testing.T, labels map[string]string, created *docker.CreateSp
 
 func TestStart(t *testing.T) {
 	gh := http.NewServeMux()
-	gh.HandleFunc("GET /tags", func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `[{"name":"v2.14.0"},{"name":"3.1.0"},{"name":"3.2.0-beta"},{"name":"3.0.0"}]`)
-	})
-	gh.HandleFunc("GET /commits/3.1.0", func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"commit":{"message":"release: 3.1.0 — nouveautés","committer":{"date":"2026-12-24T00:00:00Z"}}}`)
-	})
+	answer := `{"tag_name":"3.1.0","body":"nouveautés\r\n","published_at":"2026-12-24T00:00:00Z","html_url":"https://exemple/3.1.0"}`
+	gh.HandleFunc("GET /releases/latest", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) })
 	ts := httptest.NewServer(gh)
 	defer ts.Close()
 	labels := map[string]string{"com.docker.compose.project": "craftarr", "com.docker.compose.service": "craftarr",
@@ -88,9 +81,17 @@ func TestStart(t *testing.T) {
 	ctx := context.Background()
 
 	st := s.Status(ctx)
-	if !st.Available || st.Latest != "3.1.0" || st.Notes != "nouveautés" || st.Unsupported != "" || st.Job != nil {
+	if !st.Available || st.Latest != "3.1.0" || st.Notes != "nouveautés" || st.URL != "https://exemple/3.1.0" || st.Unsupported != "" || st.Job != nil {
 		t.Fatalf("état : %+v", st)
 	}
+	// release illisible : l'échec est signalé, la réponse précédente reste
+	good := answer
+	answer = `{"tag_name":"nightly"}`
+	s.Check(ctx)
+	if st := s.Status(ctx); !st.CheckFailed || st.Latest != "3.1.0" {
+		t.Fatalf("release illisible : %+v", st)
+	}
+	answer = good
 	if _, err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

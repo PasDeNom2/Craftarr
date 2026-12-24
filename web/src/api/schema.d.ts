@@ -2157,6 +2157,8 @@ export interface components {
             publishedAt: string;
             /** @description Pourquoi le bouton n'est pas proposé (vide : il l'est) */
             unsupported: string;
+            /** @description Page de la release sur GitHub */
+            url: string;
         };
         AutomationBody: {
             /**

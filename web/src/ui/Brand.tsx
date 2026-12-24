@@ -1,3 +1,4 @@
+import { A } from '@solidjs/router';
 import { Show } from 'solid-js';
 import { update } from '../lib/update';
 
@@ -17,7 +18,7 @@ export function Brand() {
     <div class="brand">
       <BrandMark />
       <span class="brand-name">Craftarr</span>
-      <Show when={update()?.current}>{(v) => <span class="brand-ver">{v()}</span>}</Show>
+      <Show when={update()?.current}>{(v) => <A class="brand-ver" classList={{ new: update()!.available }} href="/settings#sec-update" title="Mise à jour de Craftarr">{v()}</A>}</Show>
     </div>
   );
 }
