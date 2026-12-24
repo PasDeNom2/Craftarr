@@ -391,12 +391,18 @@ func MissingDeps(jars map[string]*JarInfo) []Missing {
 	norm := depID
 	have := map[string]bool{}
 	for _, j := range jars {
+		if j.ClientOnly { // ignoré par le loader d'un serveur : il ne demande et ne fournit rien
+			continue
+		}
 		for _, id := range j.IDs {
 			have[norm(id)] = true
 		}
 	}
 	need := map[string]*Missing{}
 	for file, j := range jars {
+		if j.ClientOnly {
+			continue
+		}
 		for _, id := range j.Requires {
 			n := norm(id)
 			if builtinIDs[strings.ToLower(id)] || have[n] || (strings.HasPrefix(n, "fabric_") && have["fabric_api"]) || (n == "fabric" && have["fabric_api"]) {

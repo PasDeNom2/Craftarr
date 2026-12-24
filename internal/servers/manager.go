@@ -195,6 +195,7 @@ type runtime struct {
 	known       map[diag.ModRef]diag.ModRef
 	identifying bool
 	autopsying  bool
+	hung        bool          // démarrage raté dont le processus ne se terminait pas : arrêté par Craftarr
 	aside       []diag.ModRef // mods désactivés par Craftarr depuis que l'utilisateur a lancé le serveur
 	keepAside   bool          // le prochain Start vient de Craftarr
 
@@ -432,7 +433,7 @@ func (m *Manager) onEvent(e docker.Event) {
 	switch {
 	case e.Action == "start":
 		r.container = e.Actor.ID
-		r.stopping, r.oom, r.jvm, r.autostop = false, false, false, false
+		r.stopping, r.oom, r.jvm, r.autostop, r.hung = false, false, false, false, false
 		r.status.Asleep = false
 		r.status.StartedAt = at.UnixMilli()
 		r.setState(Starting, "")
@@ -474,12 +475,12 @@ func (r *runtime) onDie(code int, at time.Time) {
 	}
 	examine := r.status.State == Starting && r.jvm && !r.stopping && !r.oom && !r.autopsying && r.m.Doctor != nil &&
 		slices.Contains([]string{"FORGE", "NEOFORGE", "FABRIC", "QUILT"}, serverType(&r.srv))
-	if examine && code == 0 { // des loaders se terminent sans code d'erreur : « stop », ou démarrage raté ?
+	if hung := r.hung; examine && (code == 0 || hung) { // des loaders se terminent sans code d'erreur : « stop », ou démarrage raté ?
 		r.autopsying = true
 		go r.autopsy(r.container, started, at, func(blame []diag.ModRef) {
 			r.srv.DesiredRunning = false
 			go r.forgetDesired()
-			if len(blame) == 0 {
+			if len(blame) == 0 && !hung {
 				r.setState(Stopped, "")
 				return
 			}
@@ -633,6 +634,9 @@ func (r *runtime) addLine(at time.Time, line string) {
 	defer r.mu.Unlock()
 	r.ring.add(line)
 	r.logLast = at
+	if r.status.State == Starting && failedLine.MatchString(line) && at.UnixMilli() >= r.status.StartedAt {
+		go r.checkHung(r.container, r.status.StartedAt)
+	}
 	r.playerLine(at, line)
 	if at.UnixMilli() >= r.status.StartedAt { // les dernières lignes du lancement précédent sont parfois relues
 		r.scanLine(line)

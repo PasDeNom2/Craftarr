@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +41,9 @@ func NewCAS(dir string, st *store.Store, pool *Pool) (*CAS, error) {
 			return nil, err
 		}
 	}
-	return &CAS{dir: dir, st: st, pool: pool, flight: map[string]chan struct{}{}}, nil
+	c := &CAS{dir: dir, st: st, pool: pool, flight: map[string]chan struct{}{}}
+	c.unlock()
+	return c, nil
 }
 
 func (c *CAS) Path(sha string) string {
@@ -63,8 +67,8 @@ func (c *CAS) Lookup(ctx context.Context, w Want) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if _, err := os.Stat(c.Path(b.SHA256)); err != nil {
-		return "", false // index présent mais fichier disparu : on le retélécharge
+	if !c.intact(b.SHA256) {
+		return "", false // index présent mais fichier disparu ou abîmé : on le retélécharge
 	}
 	c.st.TouchBlobs(ctx, []string{b.SHA256})
 	return b.SHA256, true
@@ -207,7 +211,7 @@ func (c *CAS) Put(ctx context.Context, r io.Reader) (string, int64, error) {
 		return "", 0, err
 	}
 	s1, s256, s512 := h.sums()
-	if _, err := os.Stat(c.Path(s256)); err == nil {
+	if c.intact(s256) {
 		os.Remove(tmp.Name())
 		return s256, n, c.st.PutBlob(ctx, &store.Blob{SHA256: s256, SHA1: s1, SHA512: s512, Size: n})
 	}
@@ -219,11 +223,59 @@ func (c *CAS) commit(ctx context.Context, from string, b *store.Blob) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	os.Chmod(from, 0o444) // lecture seule : un lien modifié par erreur ne corromprait pas le cache… sauf en écriture directe
+	seal(from, b.SHA256)
 	if err := os.Rename(from, dst); err != nil {
 		return err
 	}
 	return c.st.PutBlob(ctx, b)
+}
+
+// Des mods réécrivent leur propre jar au démarrage : les fichiers liés dans un serveur doivent rester modifiables.
+// Java les remplace alors par un nouveau fichier, sans toucher au cache. Pour repérer un programme qui écrirait
+// directement dedans, chaque fichier du cache porte une date convenue, que la moindre écriture change.
+
+// stamp : date d'un fichier intact, propre à son contenu (deux versions d'un mod n'ont pas la même).
+func stamp(sha string) time.Time {
+	n, _ := strconv.ParseInt(sha[:min(6, len(sha))], 16, 64)
+	return time.Unix(1577836800+n, 0) // 2020-01-01, plus 194 jours au plus
+}
+
+func seal(p, sha string) {
+	os.Chmod(p, 0o644)
+	os.Chtimes(p, stamp(sha), stamp(sha))
+}
+
+// intact : le fichier est dans le cache, avec son contenu d'origine. Un fichier abîmé est effacé.
+func (c *CAS) intact(sha string) bool {
+	p := c.Path(sha)
+	fi, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	if fi.ModTime().Equal(stamp(sha)) {
+		return true
+	}
+	if h, err := HashFile(p); err != nil || h != sha {
+		if err == nil {
+			os.Remove(p)
+		}
+		return false
+	}
+	seal(p, sha)
+	return true
+}
+
+// unlock rend modifiables les fichiers posés en lecture seule par les versions précédentes, dans le cache et, à
+// travers leurs liens, dans les serveurs.
+func (c *CAS) unlock() {
+	filepath.WalkDir(filepath.Join(c.dir, "blobs"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o200 == 0 {
+				os.Chmod(p, 0o644)
+			}
+		}
+		return nil
+	})
 }
 
 func (c *CAS) Open(sha string) (*os.File, error) { return os.Open(c.Path(sha)) }

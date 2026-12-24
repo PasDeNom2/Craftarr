@@ -109,6 +109,10 @@ func TestJarInfo(t *testing.T) {
 	if len(miss) != 1 || miss[0].ID != "cloth-config" || miss[0].NeededBy[0] != "Alpha" {
 		t.Fatalf("%+v", miss)
 	}
+	// Iris, réservé au jeu : le loader du serveur l'ignore, avec le Sodium qu'il demande
+	if m := MissingDeps(map[string]*JarInfo{"iris.jar": {IDs: []string{"iris"}, Requires: []string{"sodium"}, ClientOnly: true}}); len(m) != 0 {
+		t.Fatalf("%+v", m)
+	}
 	// jar universel, fiche condensée : celle de Quilt ne compte pas
 	quilt := `{"quilt_loader":{"id":"multi","depends":[{"id":"quilt_resource_loader","unless":"fabric-resource-loader-v0"}]}}`
 	multi := ReadJar(save("d.jar", jar(t, map[string]string{"quilt.mod.json": quilt,

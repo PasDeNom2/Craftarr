@@ -2,6 +2,7 @@ package servers
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,29 @@ type Doctor interface {
 	// Removable : ceux qui peuvent être désactivés sans rien casser d'autre.
 	Removable(id string, mods []diag.ModRef) []diag.ModRef
 	Disable(ctx context.Context, id string, mods []diag.ModRef) (done []diag.ModRef)
+}
+
+// failedLine : Minecraft renonce à démarrer.
+var failedLine = regexp.MustCompile(`/(?:ERROR|FATAL)\].*: Failed to start the minecraft server$`)
+
+// checkHung : après un démarrage raté, un mod peut empêcher le processus de se terminer ; le serveur resterait
+// « en démarrage » pour toujours. Aucun monde n'est chargé : il peut être tué.
+func (r *runtime) checkHung(cid string, started int64) {
+	select {
+	case <-r.m.ctx.Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
+	r.mu.Lock()
+	hung := r.container == cid && r.status.State == Starting && r.status.StartedAt == started && !r.stopping && !r.hung
+	r.hung = r.hung || hung
+	r.mu.Unlock()
+	if hung {
+		r.m.log.Warn("démarrage raté, processus bloqué : arrêt", "serveur", r.srv.ID)
+		if err := r.m.dk.KillContainer(r.m.ctx, cid); err != nil {
+			r.m.log.Warn("arrêt du serveur bloqué", "serveur", r.srv.ID, "err", err)
+		}
+	}
 }
 
 const maxAside = 40 // mods désactivés pour un même démarrage

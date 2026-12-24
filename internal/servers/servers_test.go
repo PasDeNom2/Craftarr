@@ -114,3 +114,12 @@ func TestSettings(t *testing.T) {
 		t.Fatal("empreinte")
 	}
 }
+
+func TestFailedLine(t *testing.T) {
+	if !failedLine.MatchString("[15:32:57] [main/ERROR]: Failed to start the minecraft server") || !failedLine.MatchString("[14:13:03] [main/ERROR] [minecraft/Main]: Failed to start the minecraft server") {
+		t.Error("échec non reconnu")
+	}
+	if failedLine.MatchString("[15:32:57] [Server thread/INFO]: <Bob> Failed to start the minecraft server") {
+		t.Error("une ligne de chat ne doit pas compter")
+	}
+}

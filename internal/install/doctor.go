@@ -107,19 +107,13 @@ func removable(mods []diag.ModRef, jars map[string]*content.JarInfo, inWorld fun
 			out = append(out, m)
 		}
 	}
-	all := map[string]*content.JarInfo{}
-	for f, j := range jars {
-		if !j.ClientOnly { // le loader l'ignore : ce qu'il demande ne compte pas
-			all[f] = j
-		}
-	}
 	before := map[string]bool{}
-	for _, d := range content.MissingDeps(all) {
+	for _, d := range content.MissingDeps(jars) {
 		before[d.ID] = true
 	}
 	for len(out) > 0 {
 		left := map[string]*content.JarInfo{}
-		for f, j := range all {
+		for f, j := range jars {
 			if !slices.ContainsFunc(out, func(m diag.ModRef) bool { return m.File == f }) {
 				left[f] = j
 			}
