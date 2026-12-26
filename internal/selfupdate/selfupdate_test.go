@@ -65,6 +65,21 @@ func fakeDocker(t *testing.T, labels map[string]string, created *docker.CreateSp
 	return c
 }
 
+// La page peut être quittée pendant la première recherche : celle-ci va au bout, au lieu de passer pour un échec.
+func TestFirstCheckOutlivesThePage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"tag_name":"3.1.0"}`) }))
+	defer ts.Close()
+	var spec docker.CreateSpec
+	s := New("3.0.0", t.TempDir(), fakeDocker(t, map[string]string{}, &spec), content.NewPool(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.API = ts.URL
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	s.Status(gone)
+	if st := s.Status(context.Background()); st.CheckFailed || st.Latest != "3.1.0" {
+		t.Fatalf("état : %+v", st)
+	}
+}
+
 func TestStart(t *testing.T) {
 	gh := http.NewServeMux()
 	answer := `{"tag_name":"3.1.0","body":"nouveautés\r\n","published_at":"2026-12-24T00:00:00Z","html_url":"https://exemple/3.1.0"}`

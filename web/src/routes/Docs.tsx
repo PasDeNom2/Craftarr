@@ -15,7 +15,8 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 export function Docs() {
   const [spec] = createResource(async () => {
-    const r = await fetch('/api/openapi.json', { credentials: 'same-origin' });
+    const r = await fetch('/api/openapi.json', { credentials: 'same-origin' }).catch(() => undefined);
+    if (!r) throw new Error('Le serveur Craftarr ne répond pas.');
     if (!r.ok) throw new Error(`Description de l’API indisponible (${r.status}).`);
     await (__EN__ ? ready() : undefined);
     return translate((await r.json()) as Spec);

@@ -66,3 +66,25 @@ func TestIdentifyAndRemovable(t *testing.T) {
 		t.Error("contenu")
 	}
 }
+
+func TestKnowsClass(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "libraries/net/fabricmc/intermediary/1.21.1/intermediary-1.21.1.jar")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, _ := os.Create(p)
+	z := zip.NewWriter(f)
+	w, _ := z.Create("mappings/mappings.tiny")
+	w.Write([]byte("v1\tofficial\tintermediary\nCLASS\tfgo\tnet/minecraft/class_310\nCLASS\tfgo$a\tnet/minecraft/class_310$class_5859\nFIELD\tfgo\tI\ta\tfield_1\n"))
+	z.Close()
+	f.Close()
+	for in, want := range map[[2]string][2]bool{
+		{"1.21.1", "net/minecraft/class_310"}:            {true, true},
+		{"1.21.1", "net/minecraft/class_310$class_5859"}: {true, true},
+		{"1.21.1", "net/minecraft/class_31"}:             {false, true},
+		{"1.21.4", "net/minecraft/class_310"}:            {false, false},
+	} {
+		if known, ok := knowsClass(dir, in[0], in[1]); known != want[0] || ok != want[1] {
+			t.Errorf("%v : %v %v", in, known, ok)
+		}
+	}
+}

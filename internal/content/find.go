@@ -97,16 +97,16 @@ func Find(ctx context.Context, src Source, q Query) ([]Hit, int, error) {
 	return hits, total, nil
 }
 
-// Slug : projet Modrinth jouable sur un serveur ; nil si son genre n'est pas celui demandé.
+// Slug : projet Modrinth jouable sur un serveur ; nil s'il ne l'est pas, ou si son genre n'est pas celui demandé.
 func (m *Modrinth) Slug(ctx context.Context, typ, slug string) (*Hit, error) {
 	p, err := m.Project(ctx, slug)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.Contains(p.URL, "/"+typ+"/") && !(typ == "plugin" && strings.Contains(p.URL, "/mod/")) {
+	if p.ClientOnly || !strings.Contains(p.URL, "/"+typ+"/") && !(typ == "plugin" && strings.Contains(p.URL, "/mod/")) {
 		return nil, nil
 	}
-	p.MC = lastN(releases(p.MC), 3)
+	p.MC = p.MC[:min(3, len(p.MC))]
 	return &p.Hit, nil
 }
 

@@ -24,12 +24,14 @@ import (
 	"github.com/craftarr/craftarr/v2/internal/store"
 )
 
-// CAS : chaque fichier n'existe qu'une fois pour toute l'instance, sous blobs/sha256/ab/cd/<sha256>.
-// Les serveurs en reçoivent des liens physiques (repli : copie).
+// CAS : chaque fichier n'est téléchargé qu'une fois pour toute l'instance, sous blobs/sha256/ab/cd/<sha256>.
+// Un serveur en reçoit un lien physique, les suivants une copie (Link).
 type CAS struct {
 	dir  string
 	st   *store.Store
 	pool *Pool
+
+	linking sync.Mutex // deux serveurs ne prennent pas le même fichier en même temps
 
 	mu     sync.Mutex
 	flight map[string]chan struct{} // téléchargements en cours, fermés à la fin
@@ -280,22 +282,16 @@ func (c *CAS) unlock() {
 
 func (c *CAS) Open(sha string) (*os.File, error) { return os.Open(c.Path(sha)) }
 
-// Link pose le fichier sha à dst, atomiquement (lien temporaire puis renommage). Repli sur une copie si
-// les liens physiques sont impossibles (autre système de fichiers, partage Docker Desktop…).
+// Link pose le fichier sha à dst, atomiquement (fichier temporaire puis renommage). Seuls les fichiers que Minecraft ne
+// réécrit pas sont liés au cache, et à un seul serveur : un mod qui écrit dans son propre jar n'abîme que le sien. Sinon
+// c'est une copie, qui partage quand même les données sur btrfs et xfs.
 func (c *CAS) Link(sha, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
 	tmp := dst + ".craftarr-" + rnd()
-	// seuls les fichiers que Minecraft ne réécrit jamais sont liés ; une config liée, modifiée sur place,
-	// corromprait le cache et tous les serveurs qui la partagent
 	ext := strings.ToLower(filepath.Ext(dst))
-	if ext != ".jar" && ext != ".zip" {
-		if err := copyFile(c.Path(sha), tmp); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-	} else if err := os.Link(c.Path(sha), tmp); err != nil {
+	if (ext != ".jar" && ext != ".zip") || !c.linkOnce(c.Path(sha), tmp) {
 		if err := copyFile(c.Path(sha), tmp); err != nil {
 			os.Remove(tmp)
 			return err
@@ -306,6 +302,28 @@ func (c *CAS) Link(sha, dst string) error {
 		return err
 	}
 	return nil
+}
+
+// linkOnce lie un fichier du cache qui ne sert encore à aucun serveur ; faux s'il faut le copier (déjà pris, autre
+// système de fichiers, partage qui refuse les liens…).
+func (c *CAS) linkOnce(src, dst string) bool {
+	c.linking.Lock()
+	defer c.linking.Unlock()
+	fi, err := os.Stat(src)
+	return err == nil && links(fi) == 1 && os.Link(src, dst) == nil
+}
+
+// Saved : place que ces liens évitent d'occuper deux fois.
+func (c *CAS) Saved(ctx context.Context) (saved int64, err error) {
+	list, err := c.st.BigBlobs(ctx, 32<<10) // les jars : les petits fichiers sont des réglages, copiés
+	for _, b := range list {
+		if fi, err := os.Stat(c.Path(b.SHA256)); err == nil {
+			if n := links(fi); n > 1 {
+				saved += int64(n-1) * b.Size
+			}
+		}
+	}
+	return saved, err
 }
 
 func copyFile(src, dst string) error {

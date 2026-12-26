@@ -207,6 +207,9 @@ func (st *Store) FinishOffsiteRun(ctx context.Context, id string, copied int, ru
 	status, msg := "success", ""
 	if runErr != nil {
 		status, msg = "failed", runErr.Error()
+		if errors.Is(runErr, context.Canceled) {
+			msg = "annulée"
+		}
 		if len(msg) > 500 {
 			msg = msg[:500]
 		}

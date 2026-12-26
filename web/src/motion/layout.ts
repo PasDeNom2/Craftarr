@@ -197,10 +197,10 @@ export function rearrange(items: () => Iterable<HTMLElement>, change: () => void
   const old = new Map([...items()].slice(0, MAX).map((el) => [el, el.getBoundingClientRect()]));
   change();
   const box = keep?.parentElement;
-  if (keep && box && old.has(keep)) box.scrollTop += keep.getBoundingClientRect().top - old.get(keep)!.top; // l'élément cliqué reste sous le pointeur
+  if (keep?.clientHeight && box && old.has(keep)) box.scrollTop += keep.getBoundingClientRect().top - old.get(keep)!.top; // l'élément cliqué reste sous le pointeur
   for (const [el, a] of old) {
     const b = el.getBoundingClientRect();
-    if (el.isConnected && Math.hypot(a.left - b.left, a.top - b.top) >= 1)
+    if (b.width && Math.hypot(a.left - b.left, a.top - b.top) >= 1)
       el.animate([{ translate: `${a.left - b.left}px ${a.top - b.top}px` }, { translate: '0 0' }], { duration: 320, easing: EASE });
   }
 }

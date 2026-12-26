@@ -91,13 +91,20 @@ const names = (l: ModRef[] | null | undefined) => {
   return all.length > 8 ? [...all.slice(0, 8), '…'].join(', ') : all.join(', ');
 };
 
+/** Ce qu'un mod peut exiger sans que ce soit un mod : le jeu et son loader (diag.Platform). */
+const PLATFORMS = new Set(['minecraft', 'fabricloader', 'quilt_loader', 'forge', 'neoforge']);
+
 /** Phrase d'un problème trouvé par le serveur dans la console, avec les mods concernés. */
 export function issueText(i: Issue): string {
   const l = names(i.mods), many = (i.mods?.length ?? 0) > 1;
   switch (i.kind) {
     case 'disabled': return many ? `Mods désactivés par Craftarr, car ils ne fonctionnent que dans le jeu et empêchaient le démarrage : ${l}.` : `Mod désactivé par Craftarr, car il ne fonctionne que dans le jeu et empêchait le démarrage : ${l}.`;
     case 'client': return many ? `Ces mods ne fonctionnent que dans le jeu, pas sur un serveur : ${l}. Désactivez-les dans l’espace Contenu.` : `Ce mod ne fonctionne que dans le jeu, pas sur un serveur : ${l}. Désactivez-le dans l’espace Contenu.`;
-    case 'missing': return `${names(i.needs)} manque ou n’est pas dans la bonne version. Demandé par : ${l}. L’espace Contenu peut l’ajouter.`;
+    case 'missing': {
+      const p = PLATFORMS.has(i.needs?.[0]?.id ?? '') ? i.needs![0]!.name : '';
+      if (p) return many ? `Ces mods ne sont pas faits pour cette version de ${p} : ${l}. Retirez-les, ou choisissez la bonne version dans l’espace Contenu.` : `Ce mod n’est pas fait pour cette version de ${p} : ${l}. Retirez-le, ou choisissez la bonne version dans l’espace Contenu.`;
+      return `${names(i.needs)} manque ou n’est pas dans la bonne version. Demandé par : ${l}. L’espace Contenu peut l’ajouter.`;
+    }
     case 'conflict': return `Ces mods sont incompatibles entre eux : ${l}. Retirez l’un des deux.`;
     case 'duplicate': return `Le même mod est présent en double : ${l}. Retirez l’ancien fichier dans l’espace Contenu.`;
     case 'java': return l ? `Java ${i.java ?? ''} est exigé par : ${l}. Retirez ce mod, ou choisissez une version de Minecraft qui l’utilise.` : `Un mod exige Java ${i.java ?? ''}. Retirez-le, ou choisissez une version de Minecraft qui l’utilise.`;

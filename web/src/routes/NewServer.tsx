@@ -7,7 +7,8 @@ import { Icon } from '../ui/Icon';
 import { bestVersion } from '../lib/packs';
 import { BIOMES, TECHS, TECH_LABEL, hash } from '../motion/covers';
 import { Cover } from '../ui/fx';
-import { CatalogSearch, LOADER_LABEL, PackMods, ProjectSheet, packSources, sourceName, type Hit, type Source } from '../ui/catalog';
+import { CatalogSearch, LOADER_LABEL, PackMods, ProjectSheet, ProjectThumb, packSources, sourceName, type Hit, type Source } from '../ui/catalog';
+import { reduced } from '../motion/engine';
 import { rearrange } from '../motion/layout';
 import { applyTask } from '../lib/tasks';
 
@@ -50,7 +51,7 @@ function Tile(props: ParentProps<{ title: string; hint?: string; class?: string 
 
 export function NewServer() {
   const nav = useNavigate();
-  let form!: HTMLFormElement;
+  let form!: HTMLFormElement, picker!: HTMLDivElement;
   const [name, setName] = createSignal('');
   const [kind, setKind] = createSignal<Kind>('paper');
   // source : installation simple, ou modpack d'un catalogue
@@ -81,8 +82,12 @@ export function NewServer() {
     if (!name().trim() || name() === pack()?.title.slice(0, 48)) setName(h.title.slice(0, 48));
     // la fiche s'ouvre à côté : les cartes glissent vers leurs nouvelles colonnes
     const cards = () => [...form.querySelectorAll<HTMLElement>('.cat-item')];
-    rearrange(cards, () => { setPack(h); setPackVer(''); }, cards().find((c) => c === document.activeElement || c.matches(':hover')));
+    rearrange(cards, () => { setPack(h); setPackVer(''); setFolded(true); }, cards().find((c) => c === document.activeElement || c.matches(':hover')));
+    if (!picker.querySelector('.cat-grid')!.clientHeight) picker.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
   };
+  // sur une seule colonne, la liste se replie une fois le modpack choisi
+  const [folded, setFolded] = createSignal(false);
+  const unfold = () => { setFolded(false); picker.querySelector('.cat-item.on')?.scrollIntoView({ block: 'nearest' }); };
   const chooseSource = (s: '' | Source) => {
     setSource(s); setPack(undefined); setPackVer('');
     if (s && ram() < 6144) setRam(6144);
@@ -138,6 +143,13 @@ export function NewServer() {
     const before = loader();
     setKind(k);
     if (version() && (before !== loader() || cmp(version(), min) < 0)) setVersion('');
+  };
+
+  /** Ce qui manque pour créer le serveur. */
+  const lack = () => {
+    const pick = !!source() && !pack();
+    if (!name().trim()) return pick ? 'Il manque le nom du serveur et le modpack.' : 'Il manque le nom du serveur.';
+    return pick ? 'Il manque le modpack : choisissez-le dans la liste.' : '';
   };
 
   async function submit(e: SubmitEvent) {
@@ -286,8 +298,15 @@ export function NewServer() {
           </Tile>
 
           <Show when={source()}>
-            <div class="nf-pack" classList={{ picked: !!pack() }}>
+            <div class="nf-pack" ref={picker} classList={{ picked: !!pack(), folded: !!pack() && folded() }}>
               <Tile title="Modpack" hint="Les mods marqués « client seulement » ne sont pas installés sur le serveur.">
+                <Show when={pack()}>{(p) => (
+                  <div class="nf-chosen">
+                    <ProjectThumb source={p().source} id={p().id} name={p().title} />
+                    <div class="ci-b"><b>{p().title}</b><span class="faint">{p().author ? `par ${p().author}` : ''}</span></div>
+                    <button class="btn" type="button" onClick={unfold}>Changer</button>
+                  </div>
+                )}</Show>
                 <CatalogSearch source={source() as Source} type="modpack" selected={pack()?.id} onPick={pickPack} onAll={() => chooseSource('all')} />
               </Tile>
               <Show when={pack()}>
@@ -313,9 +332,10 @@ export function NewServer() {
           </div>
           <label class="check"><input id="n-start" type="checkbox" checked={start()} onChange={(e) => setStart(e.currentTarget.checked)} /> Démarrer le serveur dès qu’il est prêt</label>
           <Show when={error()}><p class="auth-err" role="alert"><Icon name="alert" size="sm" />{error()}</p></Show>
-          <div class="nf-foot"><button class="btn primary nf-go" type="submit" disabled={busy() || !name().trim() || (!!source() && !pack())}>
-            <Icon name="plus" size="sm" />{busy() ? 'Création…' : 'Créer le serveur'}
-          </button></div>
+          <div class="nf-foot">
+            <button class="btn primary nf-go" type="submit" disabled={busy() || !!lack()} aria-describedby="n-lack"><Icon name="plus" size="sm" />{busy() ? 'Création…' : 'Créer le serveur'}</button>
+            <p id="n-lack" class="faint" aria-live="polite">{lack()}</p>
+          </div>
         </Tile>
       </form>
     </>

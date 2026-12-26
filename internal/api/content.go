@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"hash/fnv"
@@ -68,7 +69,7 @@ type ContentSettings struct {
 	Cache struct {
 		Files int   `json:"files"`
 		Size  int64 `json:"size"`
-		Saved int64 `json:"saved" doc:"Octets économisés : fichiers partagés par plusieurs serveurs"`
+		Saved int64 `json:"saved" doc:"Octets économisés : fichiers partagés avec les serveurs, sans copie"`
 	} `json:"cache"`
 }
 
@@ -315,12 +316,7 @@ func (s *Server) registerContent() {
 		if sv.Settings, err = servers.ValidateSettings(b.Settings); err != nil {
 			return nil, huma.Error422UnprocessableEntity(err.Error())
 		}
-		if err := s.checkPorts(ctx, sv); err != nil {
-			return nil, err
-		}
-		if err := s.store.CreateServer(ctx, sv); errors.Is(err, store.ErrPortTaken) {
-			return nil, huma.Error409Conflict("Ce port est déjà utilisé par un autre serveur.")
-		} else if err != nil {
+		if err := s.create(ctx, sv); err != nil {
 			return nil, err
 		}
 		s.mgr.Register(sv)
@@ -329,7 +325,7 @@ func (s *Server) registerContent() {
 			s.mgr.Abandon(sv.ID, "Installation impossible : "+err.Error())
 			return nil, contentErr(err)
 		}
-		s.audit(ctx, "server.create", sv.Slug+" ("+b.Source+":"+b.Project+")")
+		s.audit(ctx, "server.create", sv.Slug+" ("+cmp.Or(b.PackName, s.inst.Title(ctx, b.Source, b.Project))+")")
 		out := &struct {
 			Body struct {
 				Server ServerDTO  `json:"server"`
@@ -355,7 +351,7 @@ func (s *Server) registerContent() {
 		if err != nil {
 			return nil, contentErr(err)
 		}
-		s.audit(ctx, "pack.install", sv.Slug+" ("+in.Body.Source+":"+in.Body.Project+"@"+in.Body.Version+")")
+		s.audit(ctx, "pack.install", sv.Slug+" ("+s.inst.Title(ctx, in.Body.Source, in.Body.Project)+")")
 		return &taskOutput{Body: ti}, nil
 	})
 
@@ -509,7 +505,7 @@ func (s *Server) registerContent() {
 		if err != nil {
 			return nil, contentErr(err)
 		}
-		s.audit(ctx, "mod.add", sv.Slug+" ("+in.Body.Source+":"+in.Body.Project+")")
+		s.audit(ctx, "mod.add", sv.Slug+" ("+s.inst.Title(ctx, in.Body.Source, in.Body.Project)+")")
 		return &taskOutput{Body: ti}, nil
 	})
 

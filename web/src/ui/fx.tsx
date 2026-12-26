@@ -231,7 +231,7 @@ export function Gauge(props: { value: number; tone?: Tone; children?: JSX.Elemen
 // ---- glisser pour confirmer (actions destructrices) ----
 
 /** Glissière : il faut la tirer jusqu'au bout (ou Fin / Entrée au clavier) pour confirmer. */
-export function Slide(props: { label: string; done?: string; tone?: Tone; disabled?: boolean; onConfirm: () => void }) {
+export function Slide(props: { label: string; done?: string; tone?: Tone; disabled?: boolean; /** rend false si l'action est refusée */ onConfirm: () => unknown }) {
   let el!: HTMLDivElement, cv!: HTMLCanvasElement, thumb!: HTMLButtonElement, label!: HTMLSpanElement;
   let p = 0, done = false, drag = false, flash = 0, w = 0, h = 0, range = 0, d = 1, stop: (() => void) | undefined;
   const tone = () => props.tone ?? 'err';
@@ -261,11 +261,12 @@ export function Slide(props: { label: string; done?: string; tone?: Tone; disabl
     thumb.setAttribute('aria-valuenow', String(Math.round(p * 100)));
     draw();
   };
-  const confirm = () => {
+  const confirm = async () => {
     if (done) return;
     done = true; setP(1); el.classList.add('done'); label.textContent = props.done ?? 'Confirmé'; label.style.opacity = '1';
     void tween(520, (k) => { flash = 1 - k; draw(); });
-    props.onConfirm();
+    if (await props.onConfirm() !== false) return;
+    done = false; el.classList.remove('done'); label.textContent = props.label; release(); // refusée : le curseur revient
   };
   const release = () => { stop = spring(p, 0, setP, 420, 30); };
   let sx = 0, sp = 0;
@@ -282,13 +283,13 @@ export function Slide(props: { label: string; done?: string; tone?: Tone; disabl
       <button ref={thumb} type="button" class="slide-thumb" role="slider" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} aria-label={props.label} disabled={props.disabled}
         onPointerDown={(e) => { if (done || props.disabled) return; thumb.setPointerCapture(e.pointerId); sx = e.clientX; sp = p; drag = true; stop?.(); el.classList.add('dragging'); }}
         onPointerMove={(e) => { if (drag) setP(sp + (e.clientX - sx) / range); }}
-        onPointerUp={() => { if (!drag) return; drag = false; el.classList.remove('dragging'); if (p > 0.9) confirm(); else release(); }}
+        onPointerUp={() => { if (!drag) return; drag = false; el.classList.remove('dragging'); if (p > 0.9) void confirm(); else release(); }}
         onPointerCancel={() => { if (!drag) return; drag = false; el.classList.remove('dragging'); release(); }}
         onKeyDown={(e) => {
           if (done || props.disabled) return;
           if (e.key === 'ArrowRight') { setP(p + 0.1); e.preventDefault(); }
           if (e.key === 'ArrowLeft') { setP(p - 0.1); e.preventDefault(); }
-          if (e.key === 'End' || (e.key === 'Enter' && p > 0.85)) confirm();
+          if (e.key === 'End' || (e.key === 'Enter' && p > 0.85)) void confirm();
         }}>
         <Icon name="chevR" size="sm" />
       </button>

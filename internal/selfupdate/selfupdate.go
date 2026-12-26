@@ -151,7 +151,7 @@ func (s *Service) Status(ctx context.Context) AppUpdate {
 	stale, first := time.Since(s.checked) > ttl, s.checked.IsZero()
 	s.mu.Unlock()
 	if first {
-		c, cancel := context.WithTimeout(ctx, 8*time.Second)
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second) // même si la page est quittée entre-temps
 		s.Check(c)
 		cancel()
 	} else if stale && s.checking.TryLock() {

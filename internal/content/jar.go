@@ -46,6 +46,47 @@ func ReadJar(file, loader string) *JarInfo {
 	return readJar(&z.Reader, loader, 0)
 }
 
+var (
+	pluginName  = regexp.MustCompile(`(?m)^name:\s*["']?([^"'\r\n#]+)`)
+	pluginVer   = regexp.MustCompile(`(?m)^version:\s*["']?([^"'\r\n#]+)`)
+	manifestVer = regexp.MustCompile(`(?m)^Implementation-Version:\s*(\S+)`)
+)
+
+// JarName : nom et version qu'un mod ou un plugin se donne ; vides s'il n'en dit rien.
+func JarName(file, loader string) (name, version string) {
+	z, err := zip.OpenReader(file)
+	if err != nil {
+		return "", ""
+	}
+	defer z.Close()
+	first := func(re *regexp.Regexp, files ...string) string {
+		for _, n := range files {
+			if f, err := z.Open(n); err == nil {
+				b, _ := io.ReadAll(io.LimitReader(f, maxMeta))
+				f.Close()
+				if m := re.FindSubmatch(b); m != nil {
+					return strings.TrimSpace(string(m[1]))
+				}
+			}
+		}
+		return ""
+	}
+	if j := readJar(&z.Reader, loader, maxNested); j != nil { // sans ouvrir les jars imbriqués
+		name, version = j.Name, j.Version
+	}
+	plugin := []string{"paper-plugin.yml", "plugin.yml"}
+	if name == "" || strings.Contains(name, "${") { // « ${mod_name} » : trou oublié par l'auteur
+		name = first(pluginName, plugin...)
+	}
+	if version == "" {
+		version = first(pluginVer, plugin...)
+	}
+	if strings.Contains(version, "${") { // « ${file.jarVersion} » : Forge la prend dans le manifeste
+		version = first(manifestVer, "META-INF/MANIFEST.MF")
+	}
+	return name, version
+}
+
 func readJar(z *zip.Reader, loader string, depth int) *JarInfo {
 	files := map[string]*zip.File{}
 	for _, f := range z.File {

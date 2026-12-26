@@ -154,3 +154,25 @@ func TestModsDir(t *testing.T) {
 		t.Errorf("manque %s, demandé par %v", m.ID, m.NeededBy)
 	}
 }
+
+func TestJarName(t *testing.T) {
+	for _, c := range []struct {
+		files map[string]string
+		want  string
+	}{
+		{map[string]string{"fabric.mod.json": `{"id":"a","name":"Mod A","version":"1.0"}`}, "Mod A|1.0"},
+		{map[string]string{"fabric.mod.json": `{"id":"a"}`}, "|"},
+		{map[string]string{"META-INF/neoforge.mods.toml": "[[mods]]\nmodId=\"b\"\ndisplayName=\"Mod B\"\nversion=\"${file.jarVersion}\"\n", "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nImplementation-Version: 2.1\r\n"}, "Mod B|2.1"},
+		{map[string]string{"META-INF/mods.toml": "[[mods]]\nmodId=\"b\"\ndisplayName=\"${mod_name}\"\nversion=\"${file.jarVersion}\"\n"}, "|"},
+		{map[string]string{"plugin.yml": "# x\nname: 'EssentialsX'\nversion: 2.20.1 # publiée\nmain: a.B\n"}, "EssentialsX|2.20.1"},
+		{map[string]string{"paper-plugin.yml": "name: Neuf\nversion: \"3\"\n", "plugin.yml": "name: Vieux\nversion: 1\n"}, "Neuf|3"},
+		{map[string]string{"a.txt": ""}, "|"},
+	} {
+		if n, v := JarName(makeZip(t, c.files), "fabric"); n+"|"+v != c.want {
+			t.Errorf("%q %q, attendu %q", n, v, c.want)
+		}
+	}
+	if n, v := JarName("absent.jar", ""); n+v != "" {
+		t.Error(n, v)
+	}
+}

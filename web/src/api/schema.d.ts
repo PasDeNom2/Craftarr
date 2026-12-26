@@ -2417,7 +2417,7 @@ export interface components {
             files: number;
             /**
              * Format: int64
-             * @description Octets économisés : fichiers partagés par plusieurs serveurs
+             * @description Octets économisés : fichiers partagés avec les serveurs, sans copie
              */
             saved: number;
             /** Format: int64 */

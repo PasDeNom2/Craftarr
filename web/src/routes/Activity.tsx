@@ -13,7 +13,8 @@ const FAMILIES: Record<string, string> = {
   auth: 'Connexions', user: 'Comptes', access: 'Accès', key: 'Clés d’API', server: 'Serveurs', backup: 'Sauvegardes',
   file: 'Fichiers', mod: 'Mods', pack: 'Modpacks', player: 'Joueurs', automation: 'Automatisations', webhook: 'Notifications',
   settings: 'Réglages', activity: 'Journal', v1: 'Reprise v1', world: 'Monde', profile: 'Profils', pregen: 'Prégénération',
-  offsite: 'Hors site', storage: 'Stockage',
+  offsite: 'Hors site', storage: 'Stockage', module: 'Modules', network: 'Réseau', source: 'Sources', instance: 'Mises à jour', log: 'Partages',
+  profiler: 'Analyses',
 };
 const LABELS: Record<string, string> = {
   'auth.login': 'Connexion', 'auth.login_failed': 'Échec de connexion', 'auth.mfa_failed': 'Code de vérification refusé',

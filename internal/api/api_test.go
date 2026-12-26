@@ -224,6 +224,10 @@ func TestLoginRateLimit(t *testing.T) {
 	if w.Header().Get("Retry-After") == "" {
 		t.Fatal("Retry-After manquant")
 	}
+	var why struct{ Detail string }
+	if json.Unmarshal(w.Body.Bytes(), &why); !strings.HasPrefix(why.Detail, "Trop de tentatives. Réessayez dans ") {
+		t.Fatalf("le délai n'est pas annoncé : %s", w.Body)
+	}
 	// un compte inexistant renvoie la même erreur qu'un mauvais mot de passe
 	w = h.do("POST", "/api/auth/login", `{"username":"personne","password":"xxxxxxxxxx"}`, true)
 	expect(t, w, 401)

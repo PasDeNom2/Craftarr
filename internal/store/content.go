@@ -47,9 +47,13 @@ func (st *Store) TouchBlobs(ctx context.Context, sha256s []string) error {
 
 // UnusedBlobs : fichiers du cache absents de tous les serveurs et profils, inutilisés depuis before.
 func (st *Store) UnusedBlobs(ctx context.Context, before int64) ([]Blob, error) {
-	rows, err := st.DB.QueryContext(ctx, `SELECT sha256, size FROM blobs WHERE last_used < ?
+	return st.blobs(ctx, `SELECT sha256, size FROM blobs WHERE last_used < ?
 		AND sha256 NOT IN (SELECT i.sha256 FROM installed_files i JOIN servers s ON s.id = i.server_id WHERE s.deleted_at IS NULL)
 		AND sha256 NOT IN (SELECT coalesce(json_extract(j.value, '$.SHA256'), '') FROM profiles p, json_each(p.installed) j)`, before)
+}
+
+func (st *Store) blobs(ctx context.Context, query string, arg any) ([]Blob, error) {
+	rows, err := st.DB.QueryContext(ctx, query, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -70,22 +74,40 @@ func (st *Store) DeleteBlob(ctx context.Context, sha256 string) error {
 	return err
 }
 
-// CacheStats : taille du cache et volume économisé (fichiers posés dans plusieurs serveurs).
-func (st *Store) CacheStats(ctx context.Context) (files int, size, saved int64, err error) {
+// CacheStats : nombre de fichiers et taille du cache.
+func (st *Store) CacheStats(ctx context.Context) (files int, size int64, err error) {
 	err = st.DB.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(size), 0) FROM blobs`).Scan(&files, &size)
-	if err != nil {
-		return
-	}
-	err = st.DB.QueryRowContext(ctx, `SELECT coalesce(sum(b.size * (n - 1)), 0) FROM
-		(SELECT i.sha256, count(*) AS n FROM installed_files i JOIN servers s ON s.id = i.server_id AND s.deleted_at IS NULL GROUP BY i.sha256) u
-		JOIN blobs b ON b.sha256 = u.sha256 WHERE n > 1`).Scan(&saved)
 	return
+}
+
+// BigBlobs : fichiers du cache d'au moins min octets.
+func (st *Store) BigBlobs(ctx context.Context, min int64) ([]Blob, error) {
+	return st.blobs(ctx, `SELECT sha256, size FROM blobs WHERE size >= ?`, min)
 }
 
 // ---- fichiers installés ----
 
 type InstalledFile struct {
 	Path, SHA256, Origin, Source, ProjectID, VersionID, Name, Version string
+}
+
+// ProjectNames : noms des projets installés et des modpacks des serveurs, supprimés compris (« source:projet » → nom).
+func (st *Store) ProjectNames(ctx context.Context) (map[string]string, error) {
+	rows, err := st.DB.QueryContext(ctx, `SELECT source || ':' || project_id, name FROM installed_files WHERE project_id != '' AND name != ''
+		UNION SELECT source || ':' || pack_id, pack_name FROM servers WHERE pack_id != '' AND pack_name != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, n string
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
 }
 
 func (st *Store) InstalledFiles(ctx context.Context, serverID string) ([]InstalledFile, error) {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,6 +273,9 @@ func (s *Server) registerModules() {
 		if b.Port != 0 && !principal(ctx).admin() {
 			return nil, huma.Error403Forbidden("Seul un administrateur peut choisir le port.")
 		}
+		if b.Enabled && b.Port != 0 && !slices.Contains(sv.Extras.Ports(), b.Port) && s.mgr.PortBusy(ctx, b.Port) {
+			return nil, errPortBusy
+		}
 		ti, err := s.inst.SetAddon(sv.ID, in.Key, install.AddonSpec{Enabled: b.Enabled, Port: b.Port, Floodgate: b.Floodgate, Hosts: b.Hosts}, principal(ctx).User.ID)
 		if errors.Is(err, install.ErrAddon) {
 			return nil, huma.Error409Conflict("Ce module n'est pas disponible pour ce serveur.")
@@ -399,6 +403,9 @@ func (s *Server) registerRouter() {
 		c := store.RouterConfig{Enabled: in.Body.Enabled, Domain: strings.ToLower(strings.TrimSpace(in.Body.Domain)), Port: in.Body.Port}
 		if (c.Enabled || c.Domain != "") && !router.ValidDomain(c.Domain) {
 			return nil, huma.Error422UnprocessableEntity("Domaine invalide (exemple : mc.exemple.fr).")
+		}
+		if old, err := s.store.Router(ctx); err == nil && c.Enabled && (!old.Enabled || old.Port != c.Port) && s.mgr.PortBusy(ctx, c.Port) {
+			return nil, errPortBusy
 		}
 		if err := s.store.SetRouter(ctx, c); errors.Is(err, store.ErrPortTaken) {
 			return nil, huma.Error409Conflict("Ce port est déjà utilisé par un serveur : changez le port de ce serveur, ou choisissez-en un autre ici.")

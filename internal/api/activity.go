@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/csv"
 	"net/http"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -49,6 +51,41 @@ func (s *Server) activityQuery(ctx context.Context, f ActivityFilter) store.Audi
 	return q
 }
 
+// projectRef : modpack ou mod désigné par son identifiant dans son catalogue, comme l'écrivaient les versions précédentes.
+var projectRef = regexp.MustCompile(`\(((?:modrinth|curseforge|src_[0-9a-f]{12}):[A-Za-z0-9_-]+)(?:@[A-Za-z0-9_-]+)?\)$`)
+
+// readable remplace ces identifiants par des noms, tant que Craftarr les connaît : « survie (modrinth:AANobbMI) » devient
+// « survie (Sodium) ». De même pour l'identifiant d'une sauvegarde, remplacé par sa date.
+func (s *Server) readable(ctx context.Context, rows []store.AuditRow) {
+	names := sync.OnceValue(func() map[string]string { m, _ := s.store.ProjectNames(ctx); return m })
+	dates := sync.OnceValue(func() map[string]int64 { m, _ := s.store.BackupDates(ctx); return m })
+	for i := range rows {
+		t := &rows[i].Target
+		if m := projectRef.FindStringSubmatch(*t); m != nil {
+			if n := names()[m[1]]; n != "" {
+				*t = strings.TrimSuffix(*t, m[0]) + "(" + n + ")"
+			}
+		} else if slug, id, _ := strings.Cut(*t, " "); len(id) == 32 && strings.HasPrefix(rows[i].Action, "backup.") {
+			if at := dates()[id]; at != 0 {
+				*t = backupTarget(slug, at)
+			}
+		}
+	}
+}
+
+func backupTarget(slug string, at int64) string {
+	return slug + " (" + time.UnixMilli(at).Format("2006-01-02 15:04") + ")"
+}
+
+// backupRef : une sauvegarde dans le journal, désignée par son serveur et sa date.
+func (s *Server) backupRef(ctx context.Context, sv *store.Server, id string) string {
+	b, err := s.store.BackupByID(ctx, sv.ID, id)
+	if err != nil {
+		return sv.Slug + " " + id
+	}
+	return backupTarget(sv.Slug, b.CreatedAt)
+}
+
 func activityEntry(r store.AuditRow) ActivityEntry {
 	return ActivityEntry{ID: r.ID, At: r.At, Actor: r.Actor, Action: r.Action, Target: r.Target, IP: r.IP, Detail: r.DetailText()}
 }
@@ -84,6 +121,7 @@ func (s *Server) registerActivity() {
 		if err != nil {
 			return nil, err
 		}
+		s.readable(ctx, rows)
 		out := &struct {
 			Body struct {
 				Entries  []ActivityEntry `json:"entries"`
@@ -127,6 +165,7 @@ func (s *Server) registerActivity() {
 		if err != nil {
 			return nil, err
 		}
+		s.readable(ctx, rows)
 		var buf bytes.Buffer
 		buf.WriteString("\xEF\xBB\xBF") // BOM UTF-8
 		w := csv.NewWriter(&buf)

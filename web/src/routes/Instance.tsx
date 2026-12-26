@@ -780,7 +780,7 @@ function Storage() {
           <dt>Sauvegardes</dt><dd>{fmtB(d()!.repo)} <span class="faint">dépôt restic, dédupliqué et compressé</span></dd>
           <dt>Vérification du dépôt</dt><dd><span class={d()!.lastCheck?.error ? 'err-t' : ''}>{d()!.lastCheck ? `${d()!.lastCheck!.error ? 'endommagé' : 'sain'} · ${day(d()!.lastCheck!.at)}` : 'pas encore faite'}</span>{' '}
             <button class="btn ghost sm" type="button" disabled={checking()} onClick={() => void check()}>{checking() ? 'Vérification…' : 'Vérifier'}</button></dd>
-          <dt>Cache des mods</dt><dd>{fmtB(d()!.cache)} <span class="faint">{d()!.cacheFiles} fichiers{d()!.cacheSaved ? ` · ${fmtB(d()!.cacheSaved)} économisés par le partage entre serveurs` : ''}</span></dd>
+          <dt>Cache des mods</dt><dd>{fmtB(d()!.cache)} <span class="faint">{d()!.cacheFiles} fichiers{d()!.cacheSaved ? ` · ${fmtB(d()!.cacheSaved)} économisés en les partageant avec les serveurs` : ''}</span></dd>
           <dt>Dossier</dt><dd class="mono">{d()!.dataDir}</dd>
         </dl>
         <table class="table store-tbl">

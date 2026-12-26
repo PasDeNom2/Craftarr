@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -62,6 +64,7 @@ func (m *Modrinth) Search(ctx context.Context, q Query) ([]Hit, int, error) {
 			Downloads   int64    `json:"downloads"`
 			Versions    []string `json:"versions"`
 			Categories  []string `json:"categories"`
+			Server      string   `json:"server_side"`
 		} `json:"hits"`
 		Total int `json:"total_hits"`
 	}
@@ -70,6 +73,9 @@ func (m *Modrinth) Search(ctx context.Context, q Query) ([]Hit, int, error) {
 	}
 	out := make([]Hit, 0, len(r.Hits))
 	for _, h := range r.Hits {
+		if h.Server == "unsupported" { // la recherche en laisse passer malgré le filtre
+			continue
+		}
 		out = append(out, Hit{Source: "modrinth", ID: h.ProjectID, Slug: h.Slug, Title: h.Title, Author: h.Author, Summary: h.Description,
 			Downloads: h.Downloads, MC: lastN(releases(h.Versions), 3), Loaders: loadersOf(h.Categories), Icon: h.Icon})
 	}
@@ -78,7 +84,8 @@ func (m *Modrinth) Search(ctx context.Context, q Query) ([]Hit, int, error) {
 
 var mcRelease = regexp.MustCompile(`^\d+(\.\d+)+$`)
 
-// releases écarte les versions d'essai de Minecraft (« 26w14a », « 26.4-rc-3 »), sauf s'il n'y a qu'elles.
+// releases range les versions de Minecraft (Modrinth les donne parfois dans le désordre) et écarte celles d'essai
+// (« 26w14a », « 26.4-rc-3 »), sauf s'il n'y a qu'elles.
 func releases(v []string) []string {
 	out := []string{}
 	for _, x := range v {
@@ -88,6 +95,16 @@ func releases(v []string) []string {
 	}
 	if len(out) == 0 {
 		return v
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return slices.Compare(numbers(a), numbers(b)) })
+	return out
+}
+
+func numbers(v string) []int {
+	var out []int
+	for _, x := range strings.Split(v, ".") {
+		n, _ := strconv.Atoi(x)
+		out = append(out, n)
 	}
 	return out
 }
@@ -471,14 +488,15 @@ func (m *Modrinth) Project(ctx context.Context, id string) (*Project, error) {
 		Updated      time.Time `json:"updated"`
 		GameVersions []string  `json:"game_versions"`
 		Loaders      []string  `json:"loaders"`
+		Server       string    `json:"server_side"`
 	}
 	if err := m.get(ctx, "/project/"+url.PathEscape(id), nil, &p); err != nil {
 		return nil, err
 	}
 	return &Project{
 		Hit: Hit{Source: "modrinth", ID: p.ID, Slug: p.Slug, Title: p.Title, Summary: p.Description, Downloads: p.Downloads,
-			MC: lastN(p.GameVersions, 6), Loaders: loadersOf(p.Loaders)},
-		Body: p.Body, URL: "https://modrinth.com/" + p.Type + "/" + p.Slug, Updated: p.Updated.UnixMilli(),
+			MC: lastN(releases(p.GameVersions), 6), Loaders: loadersOf(p.Loaders)},
+		Body: p.Body, URL: "https://modrinth.com/" + p.Type + "/" + p.Slug, Updated: p.Updated.UnixMilli(), ClientOnly: p.Server == "unsupported",
 	}, nil
 }
 

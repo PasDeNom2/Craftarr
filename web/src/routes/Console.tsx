@@ -5,16 +5,16 @@ import { connected, onLive, subscribe } from '../lib/live';
 import { diagnose, issueText, styled, suggest } from '../lib/mc';
 import { Icon } from '../ui/Icon';
 
-const ROW = 20; // hauteur d'une ligne (px), identique à .ln
+const ROW = 20; // hauteur d'une rangée de texte (px), identique à .vscroll
 const MAX = 10000; // lignes gardées côté client, comme le tampon du serveur
 
-type Line = { t: string; lv: string; src: string; m: string; cls: string; hint?: string; mod?: boolean };
+type Line = { t: string; lv: string; src: string; m: string; cls: string; w?: number; hint?: string; mod?: boolean };
 
 // « [12:00:01] [Server thread/INFO]: message » (format des serveurs Minecraft)
 const RE = /^\[(\d\d:\d\d:\d\d)\] \[([^\]]*?)\/?(INFO|WARN|ERROR|FATAL|DEBUG)?\]:? ?(.*)$/;
 
 function parse(raw: string): Line {
-  const l = split(raw);
+  const l = split(raw.replace(/§x(?:§[\da-f]){6}/gi, '')); // couleurs libres « §x§r§r§g§g§b§b » : texte normal
   if (l.cls === 'ERROR' || l.cls === 'WARN' || !l.t) { // seules les alertes et les traces sont examinées
     const d = diagnose(raw);
     l.hint = d?.text; l.mod = d?.mod;
@@ -27,22 +27,34 @@ function split(raw: string): Line {
   if (raw.startsWith('< ')) return { t: '', lv: 'RCON', src: '', m: raw.slice(2), cls: 'CRAFT' };
   if (raw.startsWith('! ')) return { t: '', lv: 'ERREUR', src: '', m: raw.slice(2), cls: 'ERROR' };
   const x = RE.exec(raw);
-  if (!x) return { t: '', lv: '', src: '', m: raw, cls: /\b(ERROR|Exception)\b/.test(raw) ? 'ERROR' : /\bWARN/.test(raw) ? 'WARN' : '' };
+  if (!x) return { t: '', lv: '', src: '', m: raw.replaceAll('\t', '    '), cls: /\b(ERROR|Exception)\b/.test(raw) ? 'ERROR' : /\bWARN/.test(raw) ? 'WARN' : '' };
   const lv = x[3] ?? '';
   return { t: x[1]!, lv, src: x[2] ?? '', m: x[4] ?? '', cls: lv === 'FATAL' ? 'ERROR' : lv };
 }
+
+// texte de tête d'une ligne : heure, niveau, thread
+const level = (l: Line) => l.lv && `${l.lv.padEnd(5)} `;
+const head = (l: Line, slim: boolean) => (l.t && `${l.t} `) + level(l) + (slim ? '' : l.src && `${l.src} `);
+
+// largeur d'un message, en caractères ; ceux que la police de la console n'a pas (cyrillique, idéogrammes, émojis) sont mesurés
+const pen = document.createElement('canvas').getContext('2d')!;
+const cells = (m: string) => {
+  const t = m.replace(/§[0-9a-fk-or]/gi, '');
+  return /[^\x00-\xff\u2010-\u2026]/.test(t) ? Math.ceil((pen.measureText(t).width / pen.measureText('0').width) * 1.03) + 1 : t.length;
+};
 
 type Filter = 'all' | 'warn' | 'err';
 
 export function Console(props: { id: string; status: Status; canSend: boolean }) {
   let box!: HTMLDivElement;
   const up = () => isUp(props.status);
-  let lines: Line[] = [];
+  const short = matchMedia('(pointer: coarse), (max-width: 640px)').matches; // ni Tab, ni place pour une longue phrase
+  let lines: Line[] = [], fresh: Line[] = []; // affichées ; reçues, à afficher à la prochaine image
   let epoch = 0;
   let last = 0; // numéro de la dernière ligne reçue
   const [tick, setTick] = createSignal(0); // une nouvelle valeur = nouvelles lignes
   const [top, setTop] = createSignal(0);
-  const [height, setHeight] = createSignal(400);
+  const [size, setSize] = createSignal({ h: 400, cols: 100 }); // hauteur visible (px), largeur en caractères
   const [stick, setStick] = createSignal(true); // suit la fin tant qu'on n'a pas remonté
   const [filter, setFilter] = createSignal<Filter>('all');
   const [query, setQuery] = createSignal('');
@@ -76,38 +88,71 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
     }
     return out;
   });
-  const count = () => { tick(); const v = view(); return v ? v.length : lines.length; };
-  const rows = createMemo(() => {
-    const n = count(), v = view();
-    const from = Math.max(0, Math.floor(top() / ROW) - 8);
-    const to = Math.min(n, Math.ceil((top() + height()) / ROW) + 8);
-    const out: { i: number; l: Line }[] = [];
-    for (let k = from; k < to; k++) out.push({ i: k, l: lines[v ? v[k]! : k]! });
+  // une ligne longue occupe plusieurs rangées, en retrait à partir de la deuxième ; sur un téléphone, le nom du thread est masqué
+  const slim = createMemo(() => size().cols < 70);
+  const indent = () => (slim() ? 2 : 9);
+  // rangée où commence chaque ligne affichée, puis la fin de la dernière
+  const starts = createMemo(() => {
+    tick();
+    const v = view(), c = size().cols, n = v ? v.length : lines.length, out = [0];
+    for (let k = 0; k < n; k++) {
+      const l = lines[v ? v[k]! : k]!, w = head(l, slim()).length + (l.w ??= cells(l.m)) - c;
+      out.push(out[k]! + (w > 0 ? 1 + Math.ceil(w / (c - indent())) : 1));
+    }
     return out;
+  });
+  const count = () => starts().length - 1;
+  /** Ligne affichée à cette hauteur (px). */
+  const at = (y: number) => {
+    const p = starts();
+    let a = 0, b = Math.max(0, p.length - 2);
+    while (a < b) { const m = (a + b + 1) >> 1; if (p[m]! * ROW <= y) a = m; else b = m - 1; }
+    return a;
+  };
+  const from = createMemo(() => Math.max(0, at(top()) - 6));
+  const rows = createMemo(() => {
+    const v = view(), to = Math.min(count(), at(top() + size().h) + 7);
+    return v ? v.slice(from(), to).map((i) => lines[i]!).filter(Boolean) : lines.slice(from(), to); // la liste vient peut-être d'être vidée
   });
 
   const toBottom = () => { box.scrollTop = box.scrollHeight; setTop(box.scrollTop); };
+  /** Change les lignes ou la largeur : la fin reste visible, sinon la ligne du haut garde sa place. */
+  function keep(change: () => void) {
+    const k = at(top()), v = view(), l = lines[v ? v[k]! : k], gap = top() - starts()[k]! * ROW;
+    change();
+    if (stick()) return toBottom();
+    const i = l ? lines.indexOf(l) : -1, w = view(), n = w ? w.indexOf(i) : i;
+    if (n >= 0 && starts()[n]! * ROW + gap !== top()) { box.scrollTop = starts()[n]! * ROW + gap; setTop(box.scrollTop); }
+  }
+  const show = () => keep(() => { lines = lines.concat(fresh).slice(-MAX); fresh = []; setTick((t) => t + 1); });
 
   onMount(() => {
-    const ro = new ResizeObserver(() => { setHeight(box.clientHeight); if (stick()) toBottom(); });
+    const measure = () => {
+      const css = getComputedStyle(box);
+      pen.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const w = box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      keep(() => setSize({ h: box.clientHeight, cols: Math.max(20, Math.floor(w / pen.measureText('0').width + 0.01)) }));
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(box);
+    void document.fonts.ready.then(measure); // la largeur d'un caractère change quand la police arrive
     let raf = 0;
     const off = onLive((m) => {
       if (m.t !== 'logs' || m.id !== props.id) return;
-      if (m.epoch !== epoch) { epoch = m.epoch as number; lines = []; last = 0; } // Craftarr a redémarré
+      if (m.epoch !== epoch) { epoch = m.epoch as number; lines = []; fresh = []; last = 0; } // Craftarr a redémarré
       const seq = m.seq as number;
       const incoming = (m.lines as string[] | null) ?? [];
       for (let k = 0; k < incoming.length; k++) {
         if (seq + k <= last) continue; // déjà reçue (instantané + lot qui se chevauchent)
         const l = parse(incoming[k]!);
-        lines.push(l);
+        fresh.push(l);
         if (l.m.includes('Starting the Minecraft server...')) { setHints([]); setClosed([]); }
         else if (l.hint && !l.mod && !hints().includes(l.hint)) setHints([...hints(), l.hint].slice(-4));
       }
       last = Math.max(last, seq + incoming.length - 1);
-      if (lines.length > MAX) lines = lines.slice(lines.length - MAX);
+      if (fresh.length > MAX) fresh = fresh.slice(-MAX); // onglet en arrière-plan : rien ne s'affiche
       // un seul rendu par image, même si plusieurs lots arrivent ensemble
-      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setTick((t) => t + 1); if (stick()) toBottom(); });
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; show(); });
     });
     const unsub = subscribe(`srv:${props.id}:logs`, () => ({ epoch, after: last }));
     onCleanup(() => { off(); unsub(); ro.disconnect(); cancelAnimationFrame(raf); });
@@ -130,9 +175,8 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
     setStick(true);
     const { error } = await api.POST('/api/servers/{id}/command', { params: { path: { id: props.id } }, body: { command: c } });
     if (error) {
-      lines.push({ t: '', lv: 'ERREUR', src: '', m: problemMessage(error), cls: 'ERROR' });
-      setTick((t) => t + 1);
-      toBottom();
+      fresh.push({ t: '', lv: 'ERREUR', src: '', m: problemMessage(error), cls: 'ERROR' });
+      show();
     }
   }
 
@@ -151,12 +195,12 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
       <div class="console-bar">
         <div class="seg">
           <For each={[['all', 'Tout'], ['warn', 'Alertes'], ['err', 'Erreurs']] as [Filter, string][]}>
-            {([k, l]) => <button type="button" class={filter() === k ? 'on' : ''} onClick={() => { setFilter(k); setStick(true); queueMicrotask(toBottom); }}>{l}</button>}
+            {([k, l]) => <button type="button" class={filter() === k ? 'on' : ''} onClick={() => { setStick(true); keep(() => setFilter(k)); }}>{l}</button>}
           </For>
         </div>
         <div class="input-wrap">
           <Icon name="search" size="sm" />
-          <input class="input" type="search" placeholder="Rechercher" aria-label="Rechercher dans la console" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+          <input class="input" type="search" placeholder="Rechercher" aria-label="Rechercher dans la console" value={query()} onInput={(e) => keep(() => setQuery(e.target.value))} />
         </div>
         <span class="live">
           <span class={`dot-state ${connected() ? 'ok' : 'idle'}`} />
@@ -168,16 +212,17 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
           <button class="btn ghost icon sm" type="button" aria-label="Masquer" onClick={() => setClosed([...closed(), h.text])}><Icon name="x" size="sm" /></button></div>
       )}</For>
       <div class="vscroll" ref={box} onScroll={onScroll} tabIndex={0} aria-label="Sortie de la console" role="log">
-        <div class="spacer" style={{ height: `${count() * ROW}px` }}>
+        <div class="spacer" style={{ height: `${starts()[count()]! * ROW}px`, '--in': `${indent()}ch` }}>
           <For each={rows()}>
-            {(r) => (
-              <div class={`ln ${r.l.cls}`} classList={{ known: !!r.l.hint }} title={r.l.hint} style={{ top: `${r.i * ROW}px` }}>
-                <Show when={r.l.t}><span class="t">{r.l.t}</span></Show>
-                <span class="lv">{r.l.lv}</span>
-                <Show when={r.l.src}><span class="src">{r.l.src}</span></Show>
-                <span class="m">{r.l.m.includes('§') ? <For each={styled(r.l.m)}>{(p) => <span class={p.c}>{p.t}</span>}</For> : r.l.m}</span>
-              </div>
-            )}
+            {(l, i) => {
+              const y = (n: number) => (starts()[from() + i() + n] ?? 0) * ROW;
+              return (
+                <div class={`ln ${l.cls}`} classList={{ known: !!l.hint }} title={l.hint} style={{ top: `${y(0)}px`, height: `${y(1) - y(0)}px` }}>
+                  <span class="t">{l.t && `${l.t} `}</span><span class="lv">{level(l)}</span><span class="t">{slim() ? '' : l.src && `${l.src} `}</span>
+                  <span class="m">{l.m.includes('§') ? <For each={styled(l.m)}>{(p) => <span class={p.c}>{p.t}</span>}</For> : l.m}</span>
+                </div>
+              );
+            }}
           </For>
         </div>
         <Show when={count() === 0}>
@@ -201,7 +246,7 @@ export function Console(props: { id: string; status: Status; canSend: boolean })
         <input ref={input} value={cmd()} onInput={(e) => { setCmd(e.currentTarget.value); setSel(0); setQuiet(false); hpos = -1; }} role="combobox" aria-expanded={options().length > 0} aria-controls="cmd-options"
           aria-activedescendant={options().length ? `cmd-opt-${sel()}` : undefined} onKeyDown={keys} disabled={!up()} autocomplete="off" spellcheck={false}
           aria-label="Commande" maxLength={1446}
-          placeholder={up() ? 'Commande : Tab complète, ↑ rappelle les précédentes' : 'Serveur arrêté : les commandes sont indisponibles'} />
+          placeholder={up() ? short ? 'Commande' : 'Commande : Tab complète, ↑ rappelle les précédentes' : short ? 'Serveur arrêté' : 'Serveur arrêté : les commandes sont indisponibles'} />
         <span class="faint mono rcon">RCON · {props.status.state === 'running' ? 'prêt' : up() ? 'démarrage' : 'hors ligne'}</span>
       </form>
       </Show>

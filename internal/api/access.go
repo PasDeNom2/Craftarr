@@ -487,12 +487,19 @@ func (s *Server) registerAccess() {
 	}, func(ctx context.Context, in *struct {
 		Key string `path:"key" minLength:"32" maxLength:"32" pattern:"^[0-9a-f]+$"`
 	}) (*struct{}, error) {
+		name := in.Key[:8]
+		keys, _ := s.store.APIKeys(ctx, principal(ctx).User.ID)
+		for _, k := range keys {
+			if k.ID == in.Key {
+				name = k.Name
+			}
+		}
 		if err := s.store.DeleteAPIKey(ctx, principal(ctx).User.ID, in.Key); errors.Is(err, store.ErrNotFound) {
 			return nil, huma.Error404NotFound("Clé introuvable.")
 		} else if err != nil {
 			return nil, err
 		}
-		s.audit(ctx, "key.revoke", in.Key[:8])
+		s.audit(ctx, "key.revoke", name)
 		return nil, nil
 	})
 }

@@ -200,7 +200,7 @@ func (s *Service) SetAddon(srvID, key string, spec AddonSpec, by string) (tasks.
 			}
 			if port == 0 {
 				var err error
-				if port, err = s.st.FreePort(ctx, ad.port); err != nil {
+				if port, err = s.mgr.FreePort(ctx, ad.port); err != nil {
 					return err
 				}
 			}

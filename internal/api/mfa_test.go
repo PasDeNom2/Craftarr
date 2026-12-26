@@ -190,3 +190,46 @@ func TestLimitedKeysAndActivity(t *testing.T) {
 		t.Fatalf("csv : %q", body)
 	}
 }
+
+// Le journal montre des noms, pas des identifiants, y compris pour les entrées des versions précédentes.
+func TestActivityNames(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	expect(t, h.do("POST", "/api/setup", `{"username":"alix","password":"correct horse battery"}`, true), 201)
+	st := h.srv.store
+	sv := &store.Server{Name: "Survie", Kind: "modpack", RAMMB: 1024, Pack: store.Pack{Source: "modrinth", ProjectID: "PPP", Name: "Cobblemon"}}
+	if err := st.CreateServer(ctx, sv); err != nil {
+		t.Fatal(err)
+	}
+	st.ReplaceInstalled(ctx, sv.ID, nil, []store.InstalledFile{{Path: "mods/s.jar", SHA256: "a", Origin: "mod", Source: "modrinth", ProjectID: "AANobbMI", Name: "Sodium"}})
+	bk := &store.Backup{ID: store.NewID(), ServerID: sv.ID, SnapshotID: "x", Trigger: "manuelle", CreatedAt: time.Date(2026, 12, 26, 14, 3, 0, 0, time.Local).UnixMilli()}
+	if err := st.InsertBackup(ctx, bk); err != nil {
+		t.Fatal(err)
+	}
+	gone := store.NewID()
+	want := []string{"survie (Sodium)", "survie (Cobblemon)", "survie (Cobblemon)", "survie (modrinth:inconnu)", "survie (2026-12-26 14:03)", "survie " + gone, "survie server.properties"}
+	for _, e := range [][2]string{{"mod.add", "survie (modrinth:AANobbMI)"}, {"server.create", "survie (modrinth:PPP)"}, {"pack.install", "survie (modrinth:PPP@v1)"},
+		{"mod.add", "survie (modrinth:inconnu)"}, {"backup.restore", "survie " + bk.ID}, {"backup.delete", "survie " + gone}, {"file.write", "survie server.properties"}} {
+		st.Audit(ctx, store.AuditEntry{Actor: "alix", Action: e[0], Target: e[1]})
+	}
+	var page struct{ Entries []ActivityEntry }
+	json.Unmarshal(h.do("GET", "/api/activity?limit=7", "", false).Body.Bytes(), &page)
+	for i, w := range want {
+		if got := page.Entries[len(want)-1-i].Target; got != w {
+			t.Errorf("%q, attendu %q", got, w)
+		}
+	}
+	if b := h.do("GET", "/api/activity.csv", "", false).Body.String(); !strings.Contains(b, "survie (Sodium)") {
+		t.Error(b)
+	}
+	// une clé révoquée est désignée par son nom
+	w := h.do("POST", "/api/me/keys", `{"name":"sauvegardes du NAS","readOnly":true,"expiresDays":0}`, true)
+	expect(t, w, 201)
+	var ck struct{ Key KeyDTO }
+	json.Unmarshal(w.Body.Bytes(), &ck)
+	expect(t, h.do("DELETE", "/api/me/keys/"+ck.Key.ID, "", true), 204)
+	json.Unmarshal(h.do("GET", "/api/activity?limit=1&action=key.revoke", "", false).Body.Bytes(), &page)
+	if len(page.Entries) != 1 || page.Entries[0].Target != "sauvegardes du NAS" {
+		t.Errorf("%+v", page.Entries)
+	}
+}

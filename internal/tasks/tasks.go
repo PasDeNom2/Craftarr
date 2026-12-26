@@ -153,6 +153,8 @@ func (r *Runner) Submit(serverID, kind, title, by string, fn Func) (Info, error)
 	if first {
 		go r.run(t)
 	}
+	t.mu.Lock() // elle a pu démarrer entre-temps
+	defer t.mu.Unlock()
 	return t.info(), nil
 }
 

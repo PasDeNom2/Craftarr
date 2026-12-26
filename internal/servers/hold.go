@@ -78,6 +78,21 @@ func (m *Manager) Register(s *store.Server) {
 	r.mu.Unlock()
 }
 
+// Reserve : l'installation d'un serveur resté sans modpack recommence ; il repasse « en préparation », comme après Register.
+func (m *Manager) Reserve(id string) {
+	r, err := m.get(id)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.busy && (r.status.State == Error || r.status.State == Stopped) {
+		r.busy, r.reserved = true, true
+		r.status.Progress = &Progress{Phase: "Installation du modpack"}
+		r.setState(Provisioning, "")
+	}
+}
+
 // Abandon : l'installation d'un serveur créé par Register a échoué ; le serveur passe en erreur (il peut
 // être supprimé ou réinstallé). Sans effet si une autre action est en cours.
 func (m *Manager) Abandon(id, msg string) {
@@ -156,6 +171,9 @@ func (m *Manager) Reconfigure(ctx context.Context, id string, fn func(s *store.S
 	r.srv = next
 	cid := r.container
 	r.container = ""
+	if r.status.State == Error { // erreur d'avant ce changement
+		r.setState(Stopped, "")
+	}
 	r.mu.Unlock()
 	if cid != "" {
 		if err := m.dk.RemoveContainer(ctx, cid); err != nil && !errors.Is(err, docker.ErrNotFound) {

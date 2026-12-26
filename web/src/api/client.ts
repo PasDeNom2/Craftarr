@@ -26,12 +26,16 @@ let reading = 0;
 /** Nombre de lectures en cours. */
 export const pending = () => reading;
 
+/** Réseau coupé, ou Craftarr qui redémarre : une erreur comme une autre, pour que chaque écran la dise et se débloque. */
+const unreachable = () => new Response(JSON.stringify({ detail: 'Le serveur Craftarr ne répond pas.' }), { status: 503, headers: { 'Content-Type': 'application/problem+json' } });
+
 export const api = createClient<paths>({
   baseUrl: '', credentials: 'same-origin',
   fetch: (r) => {
-    if (r.method !== 'GET') return fetch(r);
+    const res = fetch(r).catch(unreachable);
+    if (r.method !== 'GET') return res;
     reading++;
-    return fetch(r).finally(() => { reading--; });
+    return res.finally(() => { reading--; });
   },
 });
 const english: Middleware = {

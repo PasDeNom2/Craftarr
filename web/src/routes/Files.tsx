@@ -5,7 +5,7 @@ import { useBeforeLeave, useLocation, useSearchParams } from '@solidjs/router';
 import { api, problemMessage } from '../api/client';
 import type { components } from '../api/schema';
 import { can, type ServerDTO } from '../lib/fleet';
-import { ConfirmButton, fmtBytes, toast, val } from '../ui/bits';
+import { ConfirmButton, bring, fmtBytes, toast, val } from '../ui/bits';
 import type { Editor } from '../ui/editor';
 import { Icon } from '../ui/Icon';
 
@@ -36,6 +36,7 @@ export function Files(props: { s: ServerDTO }) {
   const entries = () => (listing.error ? [] : listing.latest?.entries ?? []);
 
   // fichier ouvert
+  let pane!: HTMLDivElement;
   const [open, setOpen] = createSignal<{ path: string; sha: string; text: string } | null>(null);
   const [text, setText] = createSignal('');
   const [saving, setSaving] = createSignal(false);
@@ -60,6 +61,7 @@ export function Files(props: { s: ServerDTO }) {
     setText(data.content);
     setHist(null);
     setViewing(null);
+    bring(pane);
   }
   async function save() {
     const o = open();
@@ -146,10 +148,10 @@ export function Files(props: { s: ServerDTO }) {
       fd.append('file', f);
       const r = await fetch(`/api/servers/${id()}/files/upload?path=${encodeURIComponent(join(dir(), f.name))}`, {
         method: 'PUT', body: fd, headers: { 'X-Craftarr': '1' }, credentials: 'same-origin',
-      });
-      if (!r.ok) {
-        const p = await r.json().catch(() => null);
-        toast(`${f.name} : ${p?.detail ?? `erreur ${r.status}`}`, true);
+      }).catch(() => undefined);
+      if (!r?.ok) {
+        const p = await r?.json().catch(() => null);
+        toast(`${f.name} : ${p?.detail ?? (r ? `erreur ${r.status}` : 'Le serveur Craftarr ne répond pas.')}`, true);
       } else toast(`${f.name} déposé`);
     }
     setUploading('');
@@ -244,8 +246,8 @@ export function Files(props: { s: ServerDTO }) {
         </div>
       </nav>
 
-      <div class="editor">
-        <Show when={open()} fallback={<div class="empty"><div class="display">Aucun fichier ouvert</div><div>Choisissez un fichier texte à gauche : réglages, configuration des mods, listes…</div></div>}>
+      <div class="editor" ref={pane}>
+        <Show when={open()} fallback={<div class="empty"><div class="display">Aucun fichier ouvert</div><div>Choisissez un fichier texte dans la liste : réglages, configuration des mods, listes…</div></div>}>
           <div class="editor-h">
             <Icon name="file" size="sm" /><span class="mono">{open()!.path}</span>
             <Show when={dirty()}><span class="tag warn">modifié</span></Show>

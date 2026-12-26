@@ -170,16 +170,8 @@ func (s *Server) openSession(ctx context.Context, r *http.Request, u *store.User
 	return &sessionOutput{SetCookie: s.sessionCookie(r, tok, s.cfg.SessionTTL), Body: meOf(u)}, nil
 }
 
-type retryErr struct {
-	huma.StatusError
-	after time.Duration
-}
-
-func (e retryErr) GetHeaders() http.Header {
-	return http.Header{"Retry-After": []string{strconv.Itoa(int(e.after.Seconds()) + 1)}}
-}
-
 func tooMany(wait time.Duration) error {
 	min := int(wait.Minutes()) + 1
-	return retryErr{huma.Error429TooManyRequests("Trop de tentatives. Réessayez dans " + strconv.Itoa(min) + " min."), wait}
+	return huma.ErrorWithHeaders(huma.Error429TooManyRequests("Trop de tentatives. Réessayez dans "+strconv.Itoa(min)+" min."),
+		http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()) + 1)}})
 }

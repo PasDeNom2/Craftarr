@@ -53,7 +53,8 @@ export function settleTasks() {
     off();
     const lost = before.filter((id) => !seen.has(id) && tasks[id] && live(tasks[id]!));
     for (const srv of new Set(lost.map((id) => tasks[id]!.serverId))) {
-      const { data } = await api.GET('/api/servers/{id}/tasks', { params: { path: { id: srv } } });
+      const { data, response } = await api.GET('/api/servers/{id}/tasks', { params: { path: { id: srv } } });
+      if (response.status === 503) continue; // coupé de nouveau : la prochaine reconnexion y revient
       for (const id of lost.filter((x) => tasks[x]!.serverId === srv)) {
         const cur = data?.tasks?.find((t) => t.id === id);
         applyTask(cur ?? { ...tasks[id]!, state: 'failed' });

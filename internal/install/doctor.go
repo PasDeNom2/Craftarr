@@ -2,6 +2,7 @@ package install
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -54,6 +55,9 @@ func (s *Service) Identify(srvID string, mods []diag.ModRef) []diag.ModRef {
 }
 
 func identify(m *diag.ModRef, dir string, jars map[string]*content.JarInfo) {
+	if diag.Platform(m.ID) != "" { // le jeu ou le loader, pas un mod
+		return
+	}
 	if jars[m.File] == nil {
 		m.File = ""
 		best := 0
@@ -141,6 +145,21 @@ func addsContent(file string) bool {
 	}
 	defer z.Close()
 	return slices.ContainsFunc(z.File, func(f *zip.File) bool { return contentRe.MatchString(f.Name) })
+}
+
+// KnowsClass : la version de Minecraft du serveur a-t-elle cette classe (« net/minecraft/class_310 ») ? La table des noms
+// que Fabric installe avec le serveur couvre tout le jeu, client compris ; ok est faux si elle n'est pas là.
+func (s *Service) KnowsClass(srvID, class string) (known, ok bool) {
+	srv, err := s.mgr.Server(srvID)
+	if err != nil || srv.MCVersion == "" {
+		return false, false
+	}
+	return knowsClass(s.mgr.ServerDir(srvID), srv.MCVersion, class)
+}
+
+func knowsClass(dir, mc, class string) (known, ok bool) {
+	b, err := content.ReadZipFile(filepath.Join(dir, "libraries", "net", "fabricmc", "intermediary", mc, "intermediary-"+mc+".jar"), "mappings/mappings.tiny")
+	return bytes.Contains(b, []byte("\t"+class+"\n")), err == nil
 }
 
 // Disable désactive des mods d'un serveur réservé par le superviseur ; renvoie ceux qui l'ont été.

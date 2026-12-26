@@ -43,13 +43,14 @@ function Overview(props: { s: ServerDTO }) {
   const up = () => st().state === 'running' || st().state === 'starting';
   const x = () => (up() ? stats[props.s.id] : undefined);
   const players = () => st().players;
-  const off = () => `aucune mesure · serveur ${stateOf(st()).label.toLowerCase()}`;
+  const now = () => stateOf(st()).label.toLowerCase();
+  const off = () => `aucune mesure · ${now()}`;
 
   const [delFiles, setDelFiles] = createSignal(false);
   const [delBackups, setDelBackups] = createSignal(false);
   async function remove() {
     const { error } = await api.DELETE('/api/servers/{id}', { params: { path: { id: props.s.id }, query: { files: delFiles(), backups: delBackups() } } });
-    if (error) return toast(problemMessage(error), true);
+    if (error) return toast(problemMessage(error), true), false;
     toast('Suppression en cours : le serveur est arrêté proprement.');
     nav('/');
   }
@@ -65,7 +66,7 @@ function Overview(props: { s: ServerDTO }) {
           <div class="g-foot">{x() ? `≈ ${dec(x()!.cpu * x()!.cores)} cœur(s) occupé(s)` : off()}</div>
         </div>
         <div>
-          <div class="g-l"><Icon name="memory" size="sm" />Mémoire <span class="faint">{fmtRam(props.s.ramMb)} de tas Java</span></div>
+          <div class="g-l"><Icon name="memory" size="sm" />Mémoire <span class="faint">{fmtRam(props.s.ramMb)} de tas</span></div>
           <Gauge value={x() ? x()!.mem / x()!.memLimit : 0} tone={x() ? memTone(x()!.mem / x()!.memLimit) : 'led'}>
             <Show when={x()} fallback={<><Led text="—" pitch={4} /><small>RAM</small></>}><Led text={fmtGo(x()!.mem)} pitch={4} /><small>sur {fmtGo(x()!.memLimit)}</small></Show>
           </Gauge>
@@ -82,10 +83,10 @@ function Overview(props: { s: ServerDTO }) {
         <div>
           <div class="g-l"><Icon name="players" size="sm" />Joueurs <span class="faint">{players() ? `${players()!.max} places` : ''}</span></div>
           <div class="seats-wrap">
-            <Led text={players() ? `${players()!.online}/${players()!.max}` : '—'} pitch={5} />
+            <Led text={players() ? `${players()!.online}/${players()!.max}` : '—'} pitch={4} />
             <DotBar value={players() && players()!.max ? players()!.online / players()!.max : 0} rows={1} cols={Math.min(40, Math.max(1, players()?.max ?? 20))} pitch={9} tone="ok" />
           </div>
-          <div class="g-foot">{st().state === 'running' ? `en ligne depuis ${ago(st().startedAt ?? st().since)}` : up() ? 'démarrage en cours' : 'serveur arrêté'}</div>
+          <div class="g-foot">{st().state === 'running' ? `en ligne depuis ${ago(st().startedAt ?? st().since)}` : now()}</div>
         </div>
       </section>
       <History s={props.s} />
@@ -94,7 +95,7 @@ function Overview(props: { s: ServerDTO }) {
           <section class="panel">
             <div class="panel-h"><h3>Connectés</h3><span class="sub">{players()?.online ?? 0}</span><A class="right btn ghost sm" href={`/s/${props.s.id}/console`}>Console <Icon name="chevR" size="xs" /></A></div>
             <div class="panel-b online-list">
-              <Show when={players()?.names?.length} fallback={<div class="faint ol-empty">{st().state === 'running' ? 'Personne pour l’instant.' : 'Le serveur est arrêté.'}</div>}>
+              <Show when={players()?.names?.length} fallback={<div class="faint ol-empty">{st().state === 'running' ? 'Personne pour l’instant.' : st().state === 'starting' ? 'Le serveur démarre.' : 'Le serveur est arrêté.'}</div>}>
                 <For each={players()?.names ?? []}>{(n) => <div class="ol"><Head name={n} /><span>{n}</span></div>}</For>
               </Show>
             </div>
@@ -106,7 +107,7 @@ function Overview(props: { s: ServerDTO }) {
                 <p class="faint danger-note">Le serveur est arrêté proprement (monde sauvegardé), puis son conteneur est retiré. Sauf choix contraire, le dossier <span class="mono">servers/{props.s.id.slice(0, 8)}…</span> et les sauvegardes restent sur le disque.</p>
                 <label class="check"><input type="checkbox" checked={delFiles()} onChange={(e) => setDelFiles(e.currentTarget.checked)} /> Effacer aussi ses fichiers, monde compris</label>
                 <label class="check"><input type="checkbox" checked={delBackups()} onChange={(e) => setDelBackups(e.currentTarget.checked)} /> Effacer aussi ses sauvegardes</label>
-                <Slide label="Glisser pour supprimer" done="Suppression demandée" onConfirm={() => void remove()}
+                <Slide label="Glisser pour supprimer" done="Suppression demandée" onConfirm={remove}
                   disabled={st().state === 'deleting' || st().state === 'provisioning'} />
               </div>
             </section>
@@ -159,13 +160,14 @@ export function Workspace() {
     else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth;
     const to = { x: tab.offsetLeft + 10, w: tab.offsetWidth - 20 };
     const paint = () => { ind!.style.transform = `translateX(${at.x}px)`; ind!.style.width = `${at.w}px`; };
+    stopInd?.();
     if (instant || !at.w) { at = to; paint(); return; }
     const from = { ...at };
-    stopInd?.();
     stopInd = spring(0, 1, (k) => { at = { x: from.x + (to.x - from.x) * k, w: Math.max(8, from.w + (to.w - from.w) * k) }; paint(); }, 320, 26);
   };
   createEffect(on(space, () => queueMicrotask(() => place(false))));
-  // les onglets n'existent qu'une fois le serveur chargé : on les observe dès leur création
+  // les onglets n'existent qu'une fois le serveur chargé : on les observe dès leur création, un par un aussi, car la
+  // police qui arrive ou le nombre de joueurs changent leur largeur sans changer celle de la barre
   const ro = new ResizeObserver(() => place(true));
   const tabsRef = (e: HTMLElement) => { tabs = e; ro.observe(e); };
   onCleanup(() => { ro.disconnect(); stopInd?.(); });
@@ -252,7 +254,7 @@ export function Workspace() {
                     <Show when={can(srv(), 'control')}>
                       <button class="btn primary" type="button" onClick={() => void serverAction(srv().id, 'start')}><Icon name="play" size="sm" />Démarrer</button>
                     </Show>
-                    <Show when={srv().status.state === 'crashed' || srv().status.state === 'error'}>
+                    <Show when={space() !== 'console' && (srv().status.state === 'crashed' || srv().status.state === 'error')}>
                       <A class="btn" href={`/s/${srv().id}/console`}><Icon name="console" size="sm" />Voir la console</A>
                     </Show>
                   </Match>
@@ -276,7 +278,7 @@ export function Workspace() {
           </Show>
           <nav class="tabs" ref={tabsRef} aria-label="Espaces du serveur">
             <For each={SPACES.filter((x) => x.k !== 'files' || can(srv(), 'files.read'))}>{(x) => (
-              <a class="tab" classList={{ 'is-active': space() === x.k }} href={`/s/${srv().id}${x.k === 'overview' ? '' : '/' + x.k}`}
+              <a class="tab" ref={(e) => ro.observe(e)} classList={{ 'is-active': space() === x.k }} href={`/s/${srv().id}${x.k === 'overview' ? '' : '/' + x.k}`}
                 aria-current={space() === x.k ? 'page' : undefined} on:click={(e) => go(e, x.k)}>
                 <Icon name={x.icon} size="sm" />{x.label}
                 <Show when={x.k === 'overview' && srv().status.players?.online}><span class="badge">{srv().status.players!.online}</span></Show>

@@ -139,7 +139,7 @@ function Profiles(props: { s: ServerDTO }) {
 
   async function activate(p: Profile) {
     const { data, error } = await api.POST('/api/servers/{id}/profiles/{profile}/activate', { params: { path: { id: id(), profile: p.id } } });
-    if (error) return toast(problemMessage(error), true);
+    if (error) return toast(problemMessage(error), true), false;
     applyTask(data);
     setOpen('');
   }
@@ -200,7 +200,7 @@ function Profiles(props: { s: ServerDTO }) {
               <Show when={open() === p.id}>
                 <div class="restore">
                   <p class="muted">L’installation active est rangée en profil, puis « {p.name} » ({describe(p)}) prend sa place{isUp(props.s.status) ? ' ; le serveur est arrêté le temps de l’échange, puis relancé' : ''}.</p>
-                  <Slide label="Glisser pour activer" done="Bascule lancée" disabled={busy()} onConfirm={() => void activate(p)} />
+                  <Slide label="Glisser pour activer" done="Bascule lancée" disabled={busy()} onConfirm={() => activate(p)} />
                 </div>
               </Show>
             </>
@@ -413,7 +413,7 @@ function PregenPanel(props: { s: ServerDTO }) {
               onChange={(e) => set({ radius: Math.max(100, Math.min(50000, Number(e.currentTarget.value) || 3000)) })} />
             <datalist id="pg-radii"><For each={RADII}>{(r) => <option value={r} />}</For></datalist>
           </label>
-          <p class="faint pol-hint">≈ {area().toLocaleString('fr-FR')} tronçons par dimension. Comptez quelques minutes pour 1 000 blocs, plusieurs heures au-delà de 5 000 selon la machine.</p>
+          <p class="faint pol-hint">≈ {area().toLocaleString('fr-FR')} tronçons par dimension. Comptez quelques minutes pour 1&nbsp;000 blocs, plusieurs heures au-delà de 5&nbsp;000 selon la machine.</p>
           <div class="eyebrow mt-8">Dimensions</div>
           <For each={DIMS}>{(d) => (
             <label class="pol-row"><span>{d.label}</span>

@@ -226,7 +226,7 @@ function PlanView(props: { s: ServerDTO; plan: Plan; onDone: () => void }) {
 
   async function apply() {
     const { data, error } = await api.POST('/api/servers/{id}/pack/apply', { params: { path: { id: props.s.id } } });
-    if (error) return toast(problemMessage(error), true);
+    if (error) return toast(problemMessage(error), true), false;
     applyTask(data);
   }
   async function discard() {
@@ -272,7 +272,7 @@ function PlanView(props: { s: ServerDTO; plan: Plan; onDone: () => void }) {
         En cas d’échec, chaque fichier est remis en place.{' '}Une sauvegarde est faite d’abord, sauf si la politique du serveur la désactive (Sauvegardes).
       </p>
       <div class="plan-a">
-        <Slide label="Glisser pour appliquer" done="Mise à jour lancée" disabled={busy()} onConfirm={() => void apply()} />
+        <Slide label="Glisser pour appliquer" done="Mise à jour lancée" disabled={busy()} onConfirm={apply} />
         <button class="btn ghost" type="button" disabled={busy()} onClick={() => void discard()}>Abandonner</button>
       </div>
       </Show>
@@ -402,7 +402,7 @@ function Mods(props: { s: ServerDTO; tick: number }) {
           <Show when={missing().length}>
             <div class="banner err"><span class="b-ic"><Icon name="alert" size="sm" /></span><div>
               <div class="b-t">{missing().length > 1 ? `${missing().length} dépendances manquantes` : 'Une dépendance manquante'}</div>
-              <div class="b-d">Sans elles, le serveur refusera de démarrer.</div>
+              <div class="b-d">{missing().length > 1 ? 'Sans elles, le serveur refusera de démarrer.' : 'Sans elle, le serveur refusera de démarrer.'}</div>
               <ul class="dep-list"><For each={missing()}>{(d) => (
                 <li><b class="mono">{d.title || d.id}</b><span class="faint">demandé par {(d.neededBy ?? []).slice(0, 3).join(', ')}{(d.neededBy?.length ?? 0) > 3 ? '…' : ''}</span>
                   <Show when={can(props.s, 'content') && d.project} fallback={<Show when={!d.project}><span class="faint">introuvable sur Modrinth</span></Show>}>
@@ -447,14 +447,16 @@ function Mods(props: { s: ServerDTO; tick: number }) {
                 <For each={list()} fallback={<tr><td class="faint">{modsR.loading ? 'Chargement…' : `Aucun ${noun()}${filter() !== 'all' || q() ? ' ne correspond' : ' pour l’instant'}.`}</td></tr>}>{(m) => (
                   <tr classList={{ disabled: !m.enabled }}>
                     <td class="m-thumb"><ProjectThumb source={m.source} id={m.projectId} name={m.name} server={props.s.id} file={m.file} /></td>
-                    <td><div class="m-n">{m.name}</div><div class="faint mono m-f">{m.file}</div></td>
-                    <td class="faint mono">{m.version}
-                      <Show when={updateOf(m)}>{(u) => (
-                        <button type="button" class="tag signal tag-btn" disabled={!can(props.s, 'content') || !!activeTask(props.s.id)} title="Mettre à jour" onClick={() => void update([m.file])}>→ {u().to}</button>
-                      )}</Show>
-                    </td>
-                    <td><span class="tag">{ORIGIN[m.origin] ?? m.origin}</span><Show when={m.enabled && checkR.latest?.clientOnly?.includes(m.file)}><span class="tag warn" title="Ce mod ne sert que dans le jeu : il est inutile sur un serveur">client</span></Show></td>
-                    <td class="faint mono m-sz">{fmtBytes(m.size)}</td>
+                    <td><div class="m-n">{m.name}</div><div class="faint mono m-f" title={m.file}>{m.file}</div></td>
+                    <td class="m-x"><div>
+                      <span class="faint mono">{m.version}
+                        <Show when={updateOf(m)}>{(u) => (
+                          <button type="button" class="tag signal tag-btn" disabled={!can(props.s, 'content') || !!activeTask(props.s.id)} title="Mettre à jour" onClick={() => void update([m.file])}>→ {u().to}</button>
+                        )}</Show>
+                      </span>
+                      <span><span class="tag">{ORIGIN[m.origin] ?? m.origin}</span><Show when={m.enabled && checkR.latest?.clientOnly?.includes(m.file)}><span class="tag warn" title="Ce mod ne sert que dans le jeu : il est inutile sur un serveur">client</span></Show></span>
+                      <span class="faint mono m-sz">{fmtBytes(m.size)}</span>
+                    </div></td>
                     <td class="m-a">
                       <Show when={can(props.s, 'content')} fallback={<span class="faint">{m.enabled ? 'actif' : 'désactivé'}</span>}>
                         <div class="row-actions"><ConfirmButton label="" confirm="Retirer" icon="trash" onConfirm={() => void remove(m)} /></div>

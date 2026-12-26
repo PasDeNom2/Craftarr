@@ -105,8 +105,10 @@ const io = new IntersectionObserver((es) => es.forEach((e) => {
   const c = comps.get(e.target);
   if (c && e.isIntersecting) c.wake?.();
 }));
-export function observe(el: HTMLElement, c: Comp) { comps.set(el, c); io.observe(el); }
-export function unobserve(el: HTMLElement) { io.unobserve(el); comps.delete(el); }
+// une tuile peut changer de largeur sans la fenêtre : menu replié, mesure qui arrive…
+const ro = new ResizeObserver((es) => es.forEach((e) => { const c = comps.get(e.target); c?.measure?.(); c?.draw(); }));
+export function observe(el: HTMLElement, c: Comp) { comps.set(el, c); io.observe(el); ro.observe(el); }
+export function unobserve(el: HTMLElement) { io.unobserve(el); ro.unobserve(el); comps.delete(el); }
 
 // ---- survol des points : une loupe halftone suit le curseur sur tout élément [data-dots] ----
 

@@ -22,6 +22,12 @@ const Activity = lazy(() => import('./routes/Activity').then((m) => ({ default: 
 const Docs = lazy(() => import('./routes/Docs').then((m) => ({ default: m.Docs })));
 setUnauthorizedHandler(sessionExpired);
 animateLayout(document.getElementById('root')!);
+// fichier de l'interface introuvable alors que Craftarr répond : il a été mis à jour depuis l'ouverture de l'onglet, la page est rechargée
+addEventListener('vite:preloadError', async () => {
+  if (Date.now() - Number(sessionStorage.getItem('craftarr-reload')) < 10_000 || !(await fetch('/api/healthz').catch(() => undefined))?.ok) return;
+  sessionStorage.setItem('craftarr-reload', String(Date.now()));
+  location.reload();
+});
 // pages chargées d'avance, une fois l'écran affiché : en changer n'attend plus le réseau
 setTimeout(() => { for (const p of [NewServer, Workspace, Instance, Activity]) void p.preload(); }, 1500);
 

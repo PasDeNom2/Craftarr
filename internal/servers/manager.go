@@ -176,6 +176,7 @@ type runtime struct {
 	logLast   time.Time // heure de la dernière ligne : reprise après une coupure du flux
 	stopping  bool      // arrêt demandé par Craftarr : la sortie qui suit n'est pas un plantage
 	oom       bool
+	killed    bool // arrêté hors de Craftarr (docker stop, docker kill, Docker Desktop) : Docker ne le relancera pas
 	dies      []time.Time
 	busy      bool
 	reserved  bool // créé par Register : réservé à la tâche d'installation
@@ -196,6 +197,7 @@ type runtime struct {
 	identifying bool
 	autopsying  bool
 	hung        bool          // démarrage raté dont le processus ne se terminait pas : arrêté par Craftarr
+	halted      chan struct{} // Craftarr a renoncé à relancer le serveur (giveUp) ; fermé quand le conteneur est arrêté
 	aside       []diag.ModRef // mods désactivés par Craftarr depuis que l'utilisateur a lancé le serveur
 	keepAside   bool          // le prochain Start vient de Craftarr
 
@@ -360,7 +362,7 @@ func (m *Manager) sync(ctx context.Context, boot bool) error {
 				st = Running
 			}
 			r.status.StartedAt = info.State.StartedAt.UnixMilli()
-			r.adopting, r.jvm = true, true
+			r.adopting, r.jvm, r.halted = true, true, nil
 			r.status.Asleep = r.frozen()
 			r.setState(st, "")
 			r.adopting = false
@@ -432,8 +434,11 @@ func (m *Manager) onEvent(e docker.Event) {
 	at := time.Unix(0, e.TimeNano)
 	switch {
 	case e.Action == "start":
+		if r.halted != nil || r.stopping { // relancé par Docker après un plantage, alors que Craftarr l'arrête
+			return
+		}
 		r.container = e.Actor.ID
-		r.stopping, r.oom, r.jvm, r.autostop, r.hung = false, false, false, false, false
+		r.stopping, r.oom, r.killed, r.jvm, r.autostop, r.hung = false, false, false, false, false, false
 		r.status.Asleep = false
 		r.status.StartedAt = at.UnixMilli()
 		r.setState(Starting, "")
@@ -444,6 +449,8 @@ func (m *Manager) onEvent(e docker.Event) {
 		}
 	case e.Action == "oom":
 		r.oom = true
+	case e.Action == "kill":
+		r.killed = !r.hung
 	case e.Action == "die":
 		code := -1
 		if s := e.Actor.Attributes["exitCode"]; exitCodeRe.MatchString(s) {
@@ -460,9 +467,12 @@ func (m *Manager) onEvent(e docker.Event) {
 	}
 }
 
-// onDie : arrêt demandé, arrêt propre (commande stop), ou plantage. Plusieurs plantages rapprochés
-// suspendent le redémarrage automatique au lieu de boucler indéfiniment.
+// onDie : arrêt demandé, arrêt propre (commande stop), démarrage raté ou plantage.
 func (r *runtime) onDie(code int, at time.Time) {
+	// fin déjà constatée (settle), ou lancement qui ne compte plus (giveUp) : événement tardif
+	if r.status.State == Stopped || !r.stopping && (r.halted != nil || r.status.StartedAt == 0) {
+		return
+	}
 	r.stopLogs()
 	if r.rc != nil {
 		r.rc.Close()
@@ -470,68 +480,113 @@ func (r *runtime) onDie(code int, at time.Time) {
 	}
 	started := time.UnixMilli(r.status.StartedAt)
 	r.status.StartedAt = 0
-	if r.status.State == Stopped { // fin déjà constatée par settle : événement tardif
-		return
-	}
-	examine := r.status.State == Starting && r.jvm && !r.stopping && !r.oom && !r.autopsying && r.m.Doctor != nil &&
+	asked := r.stopping || r.killed || code == 143 || code == 130
+	examine := r.status.State == Starting && r.jvm && !asked && !r.oom && !r.autopsying && r.m.Doctor != nil &&
 		slices.Contains([]string{"FORGE", "NEOFORGE", "FABRIC", "QUILT"}, serverType(&r.srv))
-	if hung := r.hung; examine && (code == 0 || hung) { // des loaders se terminent sans code d'erreur : « stop », ou démarrage raté ?
+	r.jvm = false // si Docker le relance, l'image recommence à préparer le serveur
+	if examine {
 		r.autopsying = true
-		go r.autopsy(r.container, started, at, func(blame []diag.ModRef) {
-			r.srv.DesiredRunning = false
-			go r.forgetDesired()
-			if len(blame) == 0 && !hung {
-				r.setState(Stopped, "")
-				return
+		hung := r.hung
+		go r.autopsy(r.container, started, at, func(issues []diag.Issue) {
+			why, sure := blameText(issues)
+			switch { // des loaders se terminent sans code d'erreur, et Docker ne les relance pas
+			case why == "" && hung:
+				r.giveUp("Le serveur n'a pas pu démarrer : la console en donne la raison.")
+			case why == "" && code == 0: // « stop » tapé pendant le démarrage
+				r.quit()
+			case sure || hung || code == 0:
+				r.giveUp(why)
+			default:
+				r.crash(code, why)
 			}
-			r.setState(Crashed, blameText(blame))
 		})
 		return
 	}
-	if r.stopping || code == 0 || code == 143 || code == 130 {
-		if !r.stopping { // « stop » tapé dans la console : l'utilisateur ne veut plus qu'il tourne
-			r.srv.DesiredRunning = false
-			go r.forgetDesired()
-		}
-		r.stopping = false
-		r.status.Asleep = r.autostop
-		if r.autostop {
-			r.setState(Stopped, "En veille : personne ne jouait.")
-			return
-		}
+	switch {
+	case r.stopping:
+		r.stopping, r.status.Asleep = false, false
 		r.setState(Stopped, "")
+	case asked || code == 0:
+		r.quit()
+	default:
+		r.crash(code, "")
+	}
+}
+
+// quit : le serveur s'est arrêté proprement sans que Craftarr le demande (appelé sous r.mu) : « stop » tapé dans la
+// console, et l'utilisateur ne veut plus qu'il tourne, ou mise en veille.
+func (r *runtime) quit() {
+	r.srv.DesiredRunning = false
+	go r.forgetDesired()
+	r.status.Asleep = r.autostop
+	if r.autostop {
+		r.setState(Stopped, "En veille : personne ne jouait.")
 		return
 	}
+	r.setState(Stopped, "")
+}
+
+// crash : arrêt inattendu, après lequel Docker relance le serveur (appelé sous r.mu). Plusieurs plantages rapprochés
+// suspendent ces relances au lieu de boucler indéfiniment. why : ce qu'en dit la console, si elle a été relue.
+func (r *runtime) crash(code int, why string) {
 	r.status.Asleep = false
 	t := time.Now()
 	r.dies = append(r.dies, t)
-	for len(r.dies) > 0 && t.Sub(r.dies[0]) > crashWindow {
+	for t.Sub(r.dies[0]) > crashWindow {
 		r.dies = r.dies[1:]
 	}
-	detail := fmt.Sprintf("Arrêt inattendu (code %d).", code)
+	detail := why
 	switch {
+	case why != "":
 	case r.oom:
 		detail = fmt.Sprintf("Mémoire épuisée : le système a arrêté le serveur. Augmentez la RAM (actuellement %d Mo).", r.srv.RAMMB)
 	case code == 137:
 		detail = "Le serveur a été tué (code 137), le plus souvent parce que la machine manque de mémoire."
+	default:
+		detail = fmt.Sprintf("Arrêt inattendu (code %d).", code)
 	}
-	if len(r.dies) >= crashLimit {
-		detail += fmt.Sprintf(" %d plantages en %d min : redémarrage automatique suspendu, consultez la console.", len(r.dies), int(crashWindow.Minutes()))
-		r.stopping = true
-		r.srv.DesiredRunning = false // pas de relance automatique au prochain démarrage de Craftarr
-		go r.m.st.SetDesiredRunning(context.Background(), r.srv.ID, false)
-		cid := r.container
-		go r.m.dk.StopContainer(context.Background(), cid, 5*time.Second) // annule la politique on-failure
-		r.dies = nil
-	} else {
-		detail += " Redémarrage automatique…"
+	if n := len(r.dies); n >= crashLimit {
+		r.giveUp(detail + fmt.Sprintf(" %d plantages en %d min : redémarrage automatique suspendu, consultez la console.", n, int(crashWindow.Minutes())))
+		return
 	}
-	r.setState(Crashed, detail)
-	if examine {
-		r.autopsying = true
-		go r.autopsy(r.container, started, at, func([]diag.ModRef) {})
+	again := r.status.StartedAt != 0 // Docker l'a déjà relancé pendant la relecture de la console
+	r.setState(Crashed, detail+" Redémarrage automatique…")
+	if again {
+		r.setState(Starting, "")
 	}
 }
+
+// giveUp : Craftarr renonce à relancer le serveur (appelé sous r.mu). Docker, lui, l'a déjà relancé ou va le faire : son
+// conteneur est arrêté, et ce qui arrive encore à ce lancement ne compte pas pour un nouveau plantage.
+func (r *runtime) giveUp(why string) {
+	r.stopLogs()
+	r.dies, r.status.StartedAt = nil, 0
+	r.srv.DesiredRunning = false // pas de relance automatique au prochain démarrage de Craftarr
+	halted := make(chan struct{})
+	r.halted = halted
+	r.setState(Crashed, why)
+	cid := r.container
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		r.m.st.SetDesiredRunning(ctx, r.srv.ID, false)
+		if cid != "" {
+			if err := r.m.dk.StopContainer(ctx, cid, 5*time.Second); err != nil && !errors.Is(err, docker.ErrNotFound) {
+				r.m.log.Warn("arrêt d'un serveur qui plante", "serveur", r.srv.ID, "err", err)
+			}
+		}
+		close(halted)
+		time.Sleep(haltGrace)
+		r.mu.Lock()
+		if r.halted == halted {
+			r.halted = nil
+		}
+		r.mu.Unlock()
+	}()
+}
+
+// haltGrace : les derniers événements d'un conteneur arrêté arrivent un peu après la réponse de Docker.
+const haltGrace = 2 * time.Second
 
 // stopGrace : quand la machine s'éteint, Docker arrête les serveurs et Craftarr ensemble. L'arrêt d'un serveur
 // n'est donc retenu que si Craftarr est toujours là un peu après : sinon il ne repartirait pas avec la machine.
@@ -544,6 +599,9 @@ func (r *runtime) forgetDesired() {
 	case <-time.After(stopGrace):
 	}
 	r.mu.Lock()
+	if r.status.State == Starting || r.status.State == Running { // relancé entre-temps hors de Craftarr (docker restart)
+		r.srv.DesiredRunning = true
+	}
 	still := !r.srv.DesiredRunning
 	r.mu.Unlock()
 	if still {
@@ -1172,9 +1230,17 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	r.busy = true
 	cid := r.container
 	r.srv.DesiredRunning = true
+	halted := r.halted
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); r.busy = false; r.mu.Unlock() }()
 
+	if halted != nil { // le lancement précédent finit de s'arrêter
+		select {
+		case <-halted:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if err := m.st.SetDesiredRunning(ctx, id, true); err != nil {
 		return err
 	}
@@ -1189,6 +1255,15 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		r.mu.Lock()
 		r.container, r.cfg, cid = "", "", ""
 		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	srv := r.srv
+	r.mu.Unlock()
+	if !m.portsFree(ctx, &srv) {
+		r.mu.Lock()
+		r.setState(Error, "Démarrage impossible : "+ErrPortBusy.Error())
+		r.mu.Unlock()
+		return ErrPortBusy
 	}
 	if cid == "" {
 		r.mu.Lock()
@@ -1206,7 +1281,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		r.mu.Unlock()
 	}
 	r.mu.Lock()
-	r.dies = nil
+	r.dies, r.halted, r.stopping = nil, nil, false
 	if !r.keepAside {
 		r.aside = nil
 	}
@@ -1215,12 +1290,11 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	r.setState(Starting, "")
 	r.mu.Unlock()
 	if err := m.dk.StartContainer(ctx, cid); err != nil {
-		r.mu.Lock()
-		msg := err.Error()
-		if strings.Contains(msg, "port is already allocated") || strings.Contains(msg, "address already in use") {
-			msg = "un de ses ports est déjà utilisé par un autre programme de la machine. Changez-le dans Réglages."
+		if docker.PortTaken(err) {
+			err = ErrPortBusy
 		}
-		r.setState(Error, "Démarrage impossible : "+msg)
+		r.mu.Lock()
+		r.setState(Error, "Démarrage impossible : "+err.Error())
 		r.mu.Unlock()
 		return err
 	}
@@ -1231,9 +1305,13 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 // s'en charge d'habitude ; il n'y en a pas si le conteneur était déjà sorti (serveur planté), et il peut se
 // perdre avec le flux d'événements : l'arrêt est alors constaté ici.
 func (m *Manager) stopContainer(ctx context.Context, r *runtime, cid string) error {
-	exited := false
+	wait := 50 // × 100 ms
 	if info, err := m.dk.InspectContainer(ctx, cid); err == nil {
-		exited = !info.State.Running && info.State.Status != "restarting"
+		if info.State.Status == "restarting" { // entre deux lancements : l'arrêt annule le suivant, souvent sans événement
+			wait = 10
+		} else if !info.State.Running {
+			wait = 0
+		}
 	}
 	timeout := stopTimeout
 	r.mu.Lock()
@@ -1248,7 +1326,7 @@ func (m *Manager) stopContainer(ctx context.Context, r *runtime, cid string) err
 		r.mu.Unlock()
 		return err
 	}
-	for i := 0; i < 50 && !exited; i++ {
+	for range wait {
 		r.mu.Lock()
 		done := r.status.State != Stopping
 		r.mu.Unlock()

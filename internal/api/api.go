@@ -63,6 +63,8 @@ type Server struct {
 	tickets map[string]*mfaTicket // connexion en attente du second facteur, par empreinte du ticket
 	setup   setupState
 	updater *selfupdate.Service
+
+	creating sync.Mutex // une création de serveur à la fois : le port choisi est encore libre à l'enregistrement
 }
 
 // metaPublic : opération accessible sans session. metaNoKey : opération refusée à une clé d'API (comptes,

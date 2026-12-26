@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ type Doctor interface {
 	// Removable : ceux qui peuvent être désactivés sans rien casser d'autre.
 	Removable(id string, mods []diag.ModRef) []diag.ModRef
 	Disable(ctx context.Context, id string, mods []diag.ModRef) (done []diag.ModRef)
+	// KnowsClass : la version de Minecraft du serveur a-t-elle cette classe, désignée par son nom codé ? ok est faux dans
+	// le doute.
+	KnowsClass(id, class string) (known, ok bool)
 }
 
 // failedLine : Minecraft renonce à démarrer.
@@ -114,8 +118,8 @@ func (r *runtime) learn(asked, found []diag.ModRef) {
 }
 
 // autopsy relit la console d'un démarrage raté : le flux en direct peut avoir manqué les dernières lignes. finish est
-// appelé sous r.mu avec les mods qui ont empêché le démarrage, si Craftarr n'y a pas remédié.
-func (r *runtime) autopsy(cid string, since, died time.Time, finish func(blame []diag.ModRef)) {
+// appelé sous r.mu avec ce qui a empêché le démarrage, si Craftarr n'y a pas remédié.
+func (r *runtime) autopsy(cid string, since, died time.Time, finish func(issues []diag.Issue)) {
 	ctx, cancel := context.WithTimeout(r.m.ctx, 15*time.Second)
 	defer cancel()
 	var scan diag.Scanner
@@ -126,18 +130,22 @@ func (r *runtime) autopsy(cid string, since, died time.Time, finish func(blame [
 		}
 		scan.Line(cleanLine(line))
 	})
-	var client, blame []diag.ModRef
+	scan.Settle(func(class string) (bool, bool) { return r.m.Doctor.KnowsClass(r.srv.ID, class) })
+	var client []diag.ModRef
+	var issues []diag.Issue
 	for _, i := range scan.Issues() {
 		if i.Kind == diag.Mixin { // pas toujours fatal
 			continue
 		}
-		found := r.m.Doctor.Identify(r.srv.ID, i.Mods)
+		asked := append(slices.Clone(i.Mods), i.Needs...)
+		found := r.m.Doctor.Identify(r.srv.ID, asked)
 		r.mu.Lock()
-		r.learn(i.Mods, found)
+		r.learn(asked, found)
 		r.mu.Unlock()
-		blame = append(blame, found...)
+		i.Mods, i.Needs = found[:len(i.Mods)], found[len(i.Mods):]
+		issues = append(issues, i)
 		if i.Kind == diag.Client {
-			client = append(client, found...)
+			client = append(client, i.Mods...)
 		}
 	}
 	if len(client) > 0 {
@@ -152,30 +160,35 @@ func (r *runtime) autopsy(cid string, since, died time.Time, finish func(blame [
 	r.scan = scan
 	r.refreshIssues()
 	if len(client) == 0 || len(r.aside) >= maxAside {
-		finish(blame)
+		finish(issues)
 		r.mu.Unlock()
 		return
 	}
 	r.mu.Unlock()
-	r.setAside(client, func() { finish(blame) })
+	r.setAside(client, func() { finish(issues) })
 }
 
+// setAside désactive des mods du jeu et relance le serveur ; failed est appelé sous r.mu si c'est impossible.
 func (r *runtime) setAside(mods []diag.ModRef, failed func()) {
-	giveUp := func() {
+	id := r.srv.ID
+	_, release, err := r.m.Hold(r.m.ctx, id, "Un mod du jeu empêche le démarrage : il est désactivé.")
+	if err != nil {
+		r.m.log.Warn("mods du jeu", "serveur", id, "err", err)
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		if r.status.State == Crashed || r.status.State == Starting {
 			failed()
 		}
-	}
-	id := r.srv.ID
-	_, release, err := r.m.Hold(r.m.ctx, id, "Un mod du jeu empêche le démarrage : il est désactivé.")
-	if err != nil {
-		r.m.log.Warn("mods du jeu", "serveur", id, "err", err)
-		giveUp()
 		return
 	}
 	done := r.m.Doctor.Disable(r.m.ctx, id, mods)
+	if len(done) == 0 {
+		release(false)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		failed()
+		return
+	}
 	r.mu.Lock()
 	r.aside = append(r.aside, done...)
 	r.keepAside = true
@@ -185,7 +198,7 @@ func (r *runtime) setAside(mods []diag.ModRef, failed func()) {
 	r.scheduleFlush()
 	r.mu.Unlock()
 	r.m.log.Info("mods du jeu désactivés", "serveur", id, "mods", len(done))
-	release(len(done) > 0)
+	release(true)
 }
 
 func modLabel(m diag.ModRef) string {
@@ -197,19 +210,69 @@ func modLabel(m diag.ModRef) string {
 	return "?"
 }
 
-// blameText : phrase affichée quand des mods ont empêché le démarrage.
-func blameText(mods []diag.ModRef) string {
-	var names []string
-	for _, m := range mods {
-		if n := modLabel(m); n != "?" && !slices.Contains(names, n) {
-			names = append(names, n)
+// blameText : phrase affichée quand des mods ont empêché le démarrage, tirée du problème le plus parlant ; vide si aucun
+// n'est en cause. sure : tant que les mods ne changent pas, un nouvel essai donnerait le même résultat.
+func blameText(issues []diag.Issue) (text string, sure bool) {
+	names := func(mods []diag.ModRef) (string, bool) {
+		var l []string
+		for _, m := range mods {
+			if n := modLabel(m); n != "?" && !slices.Contains(l, n) {
+				l = append(l, n)
+			}
+		}
+		many := len(l) > 1
+		if len(l) > 4 {
+			l = append(l[:4], "…")
+		}
+		return strings.Join(l, ", "), many
+	}
+	pick := func(many bool, one, more string) string {
+		if many {
+			return more
+		}
+		return one
+	}
+	const start = "Le serveur n'a pas pu démarrer"
+	for _, i := range issues {
+		l, many := names(i.Mods)
+		if l == "" {
+			if i.Kind != diag.Java {
+				continue
+			}
+			l = "un mod" // le fichier de cette classe n'a pas été trouvé
+		}
+		switch i.Kind {
+		case diag.Client:
+			return start + " : " + l + pick(many, " ne fonctionne que dans le jeu.", " ne fonctionnent que dans le jeu."), true
+		case diag.Missing:
+			if p := diag.Platform(i.Needs[0].ID); p != "" {
+				return start + " : " + l + pick(many, " n'est pas fait pour cette version de ", " ne sont pas faits pour cette version de ") + p + ".", true
+			}
+			var all []diag.ModRef
+			for _, x := range issues {
+				if x.Kind == diag.Missing && diag.Platform(x.Needs[0].ID) == "" {
+					all = append(all, x.Needs...)
+				}
+			}
+			need, several := names(all)
+			if several {
+				return start + ". Des mods manquent, ou ne sont pas dans la bonne version : " + need + ".", true
+			}
+			return start + " : " + need + " manque, ou n'est pas dans la bonne version. Demandé par " + l + ".", true
+		case diag.Conflict:
+			return start + ". Mods incompatibles entre eux : " + l + ".", true
+		case diag.Duplicate:
+			return start + ". Mod présent en double : " + l + ".", true
+		case diag.Java:
+			return start + " : " + l + pick(many, " demande Java ", " demandent Java ") + strconv.Itoa(i.Java) + ".", true
 		}
 	}
-	if len(names) == 0 {
-		return "Le serveur n'a pas pu démarrer : la console en donne la raison."
+	var failed []diag.ModRef
+	for _, i := range issues {
+		failed = append(failed, i.Mods...)
 	}
-	if len(names) > 4 {
-		names = append(names[:4], "…")
+	if l, _ := names(failed); l != "" {
+		return start + ". En cause : " + l + ".", false
 	}
-	return "Le serveur n'a pas pu démarrer. En cause : " + strings.Join(names, ", ") + "."
+	return "", false
 }

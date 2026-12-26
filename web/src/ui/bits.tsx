@@ -2,6 +2,7 @@ import { dec } from '../lib/num';
 import { ErrorBoundary, For, Show, createEffect, createSignal, on, type ParentProps, type Resource } from 'solid-js';
 import { api, problemMessage } from '../api/client';
 import { stateOf, type Status } from '../lib/fleet';
+import { reduced } from '../motion/engine';
 import { Icon } from './Icon';
 
 /** Pastille d'état d'un serveur (forme + couleur : lisible sans distinguer les couleurs). */
@@ -13,17 +14,21 @@ export function StatePill(props: { status: Status }) {
 export const fmtBytes = (n: number) =>
   n >= 1 << 30 ? `${dec(n / (1 << 30))} Go` : n >= 1 << 20 ? `${Math.round(n / (1 << 20))} Mo` : n >= 1024 ? `${Math.round(n / 1024)} Ko` : `${n} o`;
 
+/** Fichier de l'interface qui n'a pas pu être chargé (texte propre à chaque navigateur). */
+const unloaded = /dynamically imported module|importing a module script|preload CSS/i;
+
 /** Une erreur d'affichage reste limitée à la page : message et nouvel essai au lieu d'un écran vide. */
 export function Guard(props: ParentProps<{ key: string }>) {
   return (
     <ErrorBoundary fallback={(err, reset) => {
       console.error(err);
       createEffect(on(() => props.key, reset, { defer: true })); // changer de page suffit à repartir
+      const why = String((err as Error)?.message ?? err);
       return (
         <section class="panel"><div class="empty" role="alert">
           <Icon name="alert" size="lg" />
           <h2 class="display">Cette page a rencontré une erreur</h2>
-          <p class="mono">{String((err as Error)?.message ?? err)}</p>
+          <p class="mono">{unloaded.test(why) ? 'Le serveur Craftarr ne répond pas.' : why}</p>
           <button class="btn" type="button" onClick={reset}>Réessayer</button>
         </div></section>
       );
@@ -90,12 +95,17 @@ export async function serverAction(id: string, act: Act) {
   else if (act !== 'start') toast(LABEL[act]);
 }
 
-/** Bouton qui demande une seconde confirmation (clic puis clic) au lieu d'une boîte de dialogue. */
+/** Petit écran : ce qui s'ouvre est placé sous la liste, on l'amène à l'écran. */
+export const bring = (el: HTMLElement) => { if (matchMedia('(max-width: 900px)').matches) el.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' }); };
+
+/** Bouton qui demande une seconde confirmation (clic puis clic) au lieu d'une boîte de dialogue. Sans texte, l'icône
+    porte le nom de l'action confirmée. */
 export function ConfirmButton(props: { label: string; confirm: string; icon: Parameters<typeof Icon>[0]['name']; onConfirm: () => void; disabled?: boolean; primary?: boolean }) {
   const [armed, setArmed] = createSignal(false);
   let t: number | undefined;
   return (
-    <button class={`btn sm${armed() ? ' danger' : props.primary ? ' primary' : ' ghost'}`} type="button" disabled={props.disabled}
+    <button class={`btn sm${armed() ? ' danger' : props.primary ? ' primary' : ' ghost'}${props.label || armed() ? '' : ' icon'}`} type="button" disabled={props.disabled}
+      title={props.label ? undefined : props.confirm} aria-label={props.label || armed() ? undefined : props.confirm}
       onClick={() => {
         if (armed()) { clearTimeout(t); setArmed(false); props.onConfirm(); return; }
         setArmed(true);

@@ -14,8 +14,9 @@ const pct = (v: number) => `${Math.round(v * 100)} %`;
 
 type Filter = 'all' | 'online' | 'off' | 'attention';
 const FILTERS: [Filter, string][] = [['all', 'Tous'], ['online', 'En ligne'], ['off', 'Arrêtés'], ['attention', 'À surveiller']];
+const inState = (l: ServerDTO[], state: ServerDTO['status']['state']) => l.filter((s) => s.status.state === state).length;
 const match = (s: ServerDTO, f: Filter) =>
-  f === 'online' ? isUp(s.status) : f === 'off' ? s.status.state === 'stopped' : f === 'attention' ? ['crashed', 'error'].includes(s.status.state) || !!s.status.detail : true;
+  f === 'online' ? s.status.state === 'running' : f === 'off' ? s.status.state === 'stopped' : f === 'attention' ? ['crashed', 'error'].includes(s.status.state) || !!s.status.detail : true;
 
 function Card(props: { s: ServerDTO; n: number }) {
   const st = () => props.s.status;
@@ -77,7 +78,8 @@ function Card(props: { s: ServerDTO; n: number }) {
 /** Bandeau « hôte » : la machine vue par Docker et ce que les serveurs en consomment. */
 function HostStrip(props: { list: ServerDTO[] }) {
   const [host] = createResource(async () => (await api.GET('/api/host')).data);
-  const up = () => props.list.filter((s) => s.status.state === 'running' || s.status.state === 'starting');
+  const online = () => inState(props.list, 'running'), starting = () => inState(props.list, 'starting');
+  const up = () => props.list.filter((s) => isUp(s.status));
   const cpu = () => up().reduce((a, s) => a + (stats[s.id]?.cpu ?? 0), 0);
   const mem = () => up().reduce((a, s) => a + (stats[s.id]?.mem ?? 0), 0);
   const reserved = () => up().reduce((a, s) => a + (stats[s.id]?.memLimit ?? s.ramMb * 1024 * 1024), 0);
@@ -99,8 +101,8 @@ function HostStrip(props: { list: ServerDTO[] }) {
       </div>
       <div>
         <div class="h-t"><Icon name="servers" size="sm" />Serveurs <span class="faint">{host() ? `Docker ${host()!.docker}` : ''}</span></div>
-        <div class="h-v"><Led text={`${up().length}/${props.list.length}`} pitch={3.4} /><small>en ligne</small></div>
-        <DotBar value={props.list.length ? up().length / props.list.length : 0} rows={2} pitch={4.5} tone="ok" />
+        <div class="h-v"><Led text={`${online()}/${props.list.length}`} pitch={3.4} /><small>en ligne{starting() ? ` · ${starting()} en démarrage` : ''}</small></div>
+        <DotBar value={props.list.length ? online() / props.list.length : 0} rows={2} pitch={4.5} tone="ok" />
       </div>
       <div>
         <div class="h-t"><Icon name="players" size="sm" />Joueurs <span class="faint">{slots() ? `${slots()} places` : ''}</span></div>
@@ -125,7 +127,7 @@ export function Fleet() {
   const layout = () => (q.v === 'list' ? 'list' : 'grid');
   const list = createMemo(() => order().map((id) => servers[id]).filter((s): s is ServerDTO => !!s));
   const shown = () => list().filter((s) => match(s, filter()));
-  const online = () => list().filter((s) => s.status.state === 'running').length;
+  const starting = () => inState(list(), 'starting');
   const players = () => list().reduce((a, s) => a + (s.status.players?.online ?? 0), 0);
   const count = (f: Filter) => list().filter((s) => match(s, f)).length;
   return (
@@ -136,7 +138,7 @@ export function Fleet() {
           <p class="lede">
             <Show when={loaded()} fallback="Chargement…">
               {list().length === 0 ? 'Aucun serveur pour l’instant.'
-                : <>{list().length} serveur{list().length > 1 ? 's' : ''} · <span class="ok-t">{online()} en ligne</span> · {players()} joueur{players() > 1 ? 's' : ''} connecté{players() > 1 ? 's' : ''}{count('attention') ? ` · ${count('attention')} à surveiller` : ''}</>}
+                : <>{list().length} serveur{list().length > 1 ? 's' : ''} · <span class="ok-t">{inState(list(), 'running')} en ligne</span>{starting() ? ` · ${starting()} en démarrage` : ''} · {players()} joueur{players() > 1 ? 's' : ''} connecté{players() > 1 ? 's' : ''}{count('attention') ? ` · ${count('attention')} à surveiller` : ''}</>}
             </Show>
           </p>
         </div>

@@ -34,6 +34,8 @@ export function rewrite(code, file, look) {
   const one = (n) => render(n.getStart(sf), n.end, [n]);
   const fill = (tr, lit, hole) => tr.split(/(\{\d+\})/).map((p, i) => (i % 2 ? hole(Number(p.slice(1, -1))) : lit(p))).join('');
 
+  const accord = (k) => ts.isJsxExpression(k) && k.expression && ts.isConditionalExpression(k.expression) && ts.isStringLiteral(k.expression.whenTrue) && /^\p{L}{1,3}$/u.test(k.expression.whenTrue.text) && k.expression.whenFalse.getText(sf) === "''";
+
   function jsxChildren(n, ed) {
     const kids = n.children;
     const has = (k) => ts.isJsxText(k) && cook(k.text).trim();
@@ -41,6 +43,8 @@ export function rewrite(code, file, look) {
     if (a < 0) return kids.forEach((k) => visit(k, ed));
     let b = kids.length - 1;
     while (!has(kids[b])) b--;
+    // « connecté{n > 1 ? 's' : ''} » : l'accord final fait partie du texte, l'anglais n'en a pas toujours
+    if (b + 1 < kids.length && /\p{L}$/u.test(cook(kids[b].text)) && accord(kids[b + 1])) b++;
     kids.forEach((k, i) => { if (i < a || i > b) visit(k, ed); });
     const holes = [];
     let key = '';
@@ -49,7 +53,7 @@ export function rewrite(code, file, look) {
       else { key += `{${holes.length}}`; holes.push(k); }
     }
     key = key.trim();
-    const first = kids[a].text, last = kids[b].text;
+    const first = kids[a].text, last = kids[b].text ?? '';
     const s = kids[a].pos + (first.length - first.trimStart().length), e = kids[b].end - (last.length - last.trimEnd().length);
     const tr = letters.test(key.replace(/\{\d+\}/g, '')) ? look(key, 'jsx') : undefined;
     if (tr === undefined) return kids.slice(a, b + 1).forEach((k) => visit(k, ed));
@@ -122,9 +126,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const uniq = [...new Map(miss.map((m) => [m[1], m])).values()];
   uniq.forEach(([f, k]) => console.log(`${f}\t${JSON.stringify(k)}`));
-  // une traduction doit garder les mêmes trous ; une clé inutilisée est à retirer
-  const holes = (s) => [...new Set(s.match(/\{\d+\}/g) ?? [])].sort().join();
-  const bad = Object.entries(en).filter(([k, v]) => holes(k) !== holes(v) && !v.startsWith(' ')), old = Object.keys(en).filter((k) => !seen.has(k));
+  // une traduction doit garder les mêmes trous, sauf les accords (« supprimé{2} » → « deleted ») ; une clé inutilisée est à retirer
+  const holes = (s) => s.match(/\{\d+\}/g) ?? [];
+  const kept = (k, v) => holes(v).every((h) => k.includes(h)) && holes(k).every((h) => v.includes(h) || /\p{L}$/u.test(k.split(h)[0]));
+  const bad = Object.entries(en).filter(([k, v]) => !kept(k, v) && !v.startsWith(' ')), old = Object.keys(en).filter((k) => !seen.has(k));
   if (bad.length) console.log('trous différents :', bad.map((x) => x[0]));
   if (old.length) console.log('inutilisées :', old);
   if (process.argv.includes('--check') && (uniq.length || bad.length)) process.exit(1);

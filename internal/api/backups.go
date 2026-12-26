@@ -159,11 +159,12 @@ func (s *Server) registerBackups() {
 		if err != nil {
 			return nil, err
 		}
+		ref := s.backupRef(ctx, sv, in.Backup)
 		ti, err := s.backups.Restore(sv.ID, in.Backup, in.Body.WorldOnly, principal(ctx).User.ID)
 		if err != nil {
 			return nil, backupErr(err)
 		}
-		s.audit(ctx, "backup.restore", sv.Slug+" "+in.Backup)
+		s.audit(ctx, "backup.restore", ref)
 		return &taskOutput{Body: ti}, nil
 	})
 
@@ -186,7 +187,7 @@ func (s *Server) registerBackups() {
 		} else if err != nil {
 			return nil, err
 		}
-		s.audit(ctx, map[bool]string{true: "backup.pin", false: "backup.unpin"}[in.Body.Pinned], sv.Slug+" "+in.Backup)
+		s.audit(ctx, map[bool]string{true: "backup.pin", false: "backup.unpin"}[in.Body.Pinned], s.backupRef(ctx, sv, in.Backup))
 		return nil, nil
 	})
 
@@ -216,10 +217,11 @@ func (s *Server) registerBackups() {
 		if err != nil {
 			return nil, err
 		}
+		ref := s.backupRef(ctx, sv, in.Backup)
 		if err := s.backups.Delete(ctx, sv.ID, in.Backup); err != nil {
 			return nil, backupErr(err)
 		}
-		s.audit(ctx, "backup.delete", sv.Slug+" "+in.Backup)
+		s.audit(ctx, "backup.delete", ref)
 		return nil, nil
 	})
 
@@ -237,7 +239,7 @@ func (s *Server) registerBackups() {
 			return nil, huma.Error404NotFound("Sauvegarde introuvable.")
 		}
 		name := sv.Slug + "-" + time.UnixMilli(b.CreatedAt).UTC().Format("2006-01-02-1504") + ".zip"
-		s.audit(ctx, "backup.export", sv.Slug+" "+in.Backup)
+		s.audit(ctx, "backup.export", backupTarget(sv.Slug, b.CreatedAt))
 		return &huma.StreamResponse{Body: func(hc huma.Context) {
 			hc.SetHeader("Content-Type", "application/zip")
 			hc.SetHeader("Content-Disposition", `attachment; filename="`+name+`"`)

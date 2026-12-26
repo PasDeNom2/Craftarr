@@ -43,9 +43,10 @@ type ProjectVersion struct {
 // Project : fiche d'un projet ; Body est du Markdown (Modrinth) ou du HTML (CurseForge), non nettoyé.
 type Project struct {
 	Hit
-	Body    string `json:"body"`
-	URL     string `json:"url"`
-	Updated int64  `json:"updated"`
+	Body       string `json:"body"`
+	URL        string `json:"url"`
+	Updated    int64  `json:"updated"`
+	ClientOnly bool   `json:"-"` // inutile sur un serveur, d'après son auteur
 }
 
 // Source : un catalogue de contenu.

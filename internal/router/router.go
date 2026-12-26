@@ -206,7 +206,7 @@ func (s *Service) sync(ctx context.Context) error {
 	}
 	if !exists || !cur.State.Running {
 		if err := s.dk.StartContainer(ctx, id); err != nil {
-			if strings.Contains(err.Error(), "port is already allocated") || strings.Contains(err.Error(), "address already in use") {
+			if docker.PortTaken(err) {
 				return fmt.Errorf("le port %d est déjà utilisé par un autre programme", c.Port)
 			}
 			return err

@@ -51,6 +51,10 @@ type Service struct {
 	CurseForge *content.CurseForge
 	Icons      *content.Icons
 
+	nameMu   sync.Mutex
+	jarNames map[string][2]string // nom et version lus dans les jars (jarName)
+	titles   map[string]string    // « source:projet » → nom, appris des recherches (Title)
+
 	// BeforeApply : sauvegarde de sécurité, serveur arrêté, avant de modifier une installation existante.
 	BeforeApply func(ctx context.Context, t *tasks.T, srvID string) error
 
@@ -164,10 +168,17 @@ func (s *Service) InstallPack(srvID, source, project, version, by string, start 
 		return tasks.Info{}, err
 	}
 	return s.run.Submit(srvID, "pack.install", "Installation du modpack", by, func(ctx context.Context, t *tasks.T) (err error) {
+		if srv, e := s.mgr.Server(srvID); e == nil && srv.Pack.VersionID == "" {
+			s.mgr.Reserve(srvID)
+		}
 		defer func() {
 			if err != nil { // serveur sans modpack (création) : il passe en erreur au lieu de rester « en préparation »
 				if srv, e := s.mgr.Server(srvID); e == nil && srv.Pack.VersionID == "" {
-					s.mgr.Abandon(srvID, "Installation du modpack impossible : "+Describe(err))
+					why := "Installation du modpack impossible : " + Describe(err)
+					if ctx.Err() != nil {
+						why = "Installation annulée : relancez-la depuis l'onglet Contenu, ou supprimez ce serveur."
+					}
+					s.mgr.Abandon(srvID, why)
 				}
 			}
 		}()
@@ -583,19 +594,44 @@ func (s *Service) Mods(ctx context.Context, srvID string) (dir string, mods []Mo
 		}
 		file := strings.TrimSuffix(n, ".disabled")
 		m := Mod{File: file, Enabled: !strings.HasSuffix(n, ".disabled"), Origin: "manual", Name: strings.TrimSuffix(file, ".jar")}
+		f, ok := known[dir+"/"+n]
+		if ok {
+			m.Origin, m.Source, m.ProjectID, m.Version = f.Origin, f.Source, f.ProjectID, f.Version
+		}
 		if fi, err := e.Info(); err == nil {
 			m.Size = fi.Size()
-		}
-		if f, ok := known[dir+"/"+n]; ok {
-			m.Origin, m.Source, m.ProjectID, m.Version = f.Origin, f.Source, f.ProjectID, f.Version
-			if f.Name != "" {
-				m.Name = f.Name
+			if f.Name == "" { // déposé à la main, ou livré avec les réglages du modpack : son jar dit ce que c'est
+				var v string
+				f.Name, v = s.jarName(filepath.Join(s.mgr.ServerDir(srvID), dir, n), Loader(&srv), fi)
+				m.Version = firstNonEmpty(m.Version, v)
 			}
 		}
+		m.Name = firstNonEmpty(f.Name, m.Name)
 		mods = append(mods, m)
 	}
 	sort.Slice(mods, func(i, j int) bool { return strings.ToLower(mods[i].Name) < strings.ToLower(mods[j].Name) })
 	return dir, mods, nil
+}
+
+// jarName : nom et version écrits dans un jar, retenus tant qu'il ne change pas.
+func (s *Service) jarName(p, loader string, fi os.FileInfo) (name, version string) {
+	key := fmt.Sprint(strings.TrimSuffix(p, ".disabled"), fi.Size(), fi.ModTime().UnixNano())
+	s.nameMu.Lock()
+	v, ok := s.jarNames[key]
+	s.nameMu.Unlock()
+	if !ok {
+		v[0], v[1] = content.JarName(p, loader)
+		s.nameMu.Lock()
+		if len(s.jarNames) > 5000 {
+			s.jarNames = nil
+		}
+		if s.jarNames == nil {
+			s.jarNames = map[string][2]string{}
+		}
+		s.jarNames[key] = v
+		s.nameMu.Unlock()
+	}
+	return v[0], v[1]
 }
 
 func (s *Service) modPath(srvID, file string) (dir, rel string, err error) {
@@ -734,11 +770,13 @@ func (s *Service) place(ctx context.Context, srvID string, tg *content.Target, a
 	var remove, back []string
 	for _, f := range tg.Files {
 		old, had := byProject[f.Meta.Source+"/"+f.Meta.ProjectID]
-		if had && old.Path != f.Path && old.Origin == "pack" && f.Meta.ProjectID != asked {
-			continue
-		}
-		if had && old.SHA256 == f.SHA256 && strings.TrimSuffix(old.Path, ".disabled") == f.Path {
-			continue
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(old.Path))); had && err == nil { // sinon effacé à la main : reposé
+			if old.Path != f.Path && old.Origin == "pack" && f.Meta.ProjectID != asked {
+				continue
+			}
+			if old.SHA256 == f.SHA256 && strings.TrimSuffix(old.Path, ".disabled") == f.Path {
+				continue
+			}
 		}
 		if err := s.cas.Link(f.SHA256, filepath.Join(dir, filepath.FromSlash(f.Path))); err != nil {
 			return nil, err
@@ -775,9 +813,13 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// CacheStats : taille du cache et espace économisé par le partage des fichiers.
+// CacheStats : taille du cache, et place économisée par le partage de ses fichiers avec les serveurs.
 func (s *Service) CacheStats(ctx context.Context) (files int, size, saved int64, err error) {
-	return s.st.CacheStats(ctx)
+	if files, size, err = s.st.CacheStats(ctx); err != nil {
+		return
+	}
+	saved, err = s.cas.Saved(ctx)
+	return
 }
 
 // CleanCache efface du cache ce qui ne sert plus depuis trente jours.
@@ -842,7 +884,28 @@ func (s *Service) Search(ctx context.Context, source string, q content.Query) ([
 	}
 	hits, total, err := content.Find(ctx, src, q)
 	s.Icons.Learn(hits)
+	s.nameMu.Lock()
+	if s.titles == nil || len(s.titles) > 5000 {
+		s.titles = map[string]string{}
+	}
+	for _, h := range hits {
+		s.titles[h.Source+":"+h.ID] = h.Title
+	}
+	s.nameMu.Unlock()
 	return hits, total, err
+}
+
+// Title : nom d'un projet vu dans une recherche ou installé sur un serveur ; « source:projet » s'il n'est pas connu.
+func (s *Service) Title(ctx context.Context, source, project string) string {
+	key := source + ":" + project
+	s.nameMu.Lock()
+	t := s.titles[key]
+	s.nameMu.Unlock()
+	if t == "" {
+		names, _ := s.st.ProjectNames(ctx)
+		t = names[key]
+	}
+	return firstNonEmpty(t, key)
 }
 
 // Describe : message lisible pour une erreur de contenu.

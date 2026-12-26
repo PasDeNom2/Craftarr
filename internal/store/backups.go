@@ -50,6 +50,25 @@ func (st *Store) Backups(ctx context.Context, serverID string) ([]Backup, error)
 	return out, rows.Err()
 }
 
+// BackupDates : date de chaque sauvegarde, par identifiant.
+func (st *Store) BackupDates(ctx context.Context) (map[string]int64, error) {
+	rows, err := st.DB.QueryContext(ctx, `SELECT id, created_at FROM backups`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
+
 func (st *Store) BackupByID(ctx context.Context, serverID, id string) (Backup, error) {
 	b, err := scanBackup(st.DB.QueryRowContext(ctx, `SELECT `+backupCols+` FROM backups WHERE server_id = ? AND id = ?`, serverID, id))
 	if errors.Is(err, sql.ErrNoRows) {

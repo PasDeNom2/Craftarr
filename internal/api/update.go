@@ -40,7 +40,7 @@ func (s *Server) registerUpdate() {
 		if err := need(ctx); err != nil {
 			return nil, err
 		}
-		s.updater.Check(ctx)
+		s.updater.Check(context.WithoutCancel(ctx))
 		return &updateOutput{s.updater.Status(ctx)}, nil
 	})
 	huma.Register(s.API, huma.Operation{
@@ -55,7 +55,7 @@ func (s *Server) registerUpdate() {
 		if s.tasks != nil && len(s.tasks.Active()) > 0 { // le redémarrage couperait une installation ou une sauvegarde
 			return nil, huma.Error409Conflict("Une opération est en cours sur un serveur : attendez qu'elle se termine.")
 		}
-		j, err := s.updater.Start(ctx)
+		j, err := s.updater.Start(context.WithoutCancel(ctx))
 		var un *selfupdate.Unsupported
 		switch {
 		case errors.Is(err, selfupdate.ErrOffline):

@@ -5,7 +5,7 @@ import type { components } from '../api/schema';
 import { can, type ServerDTO } from '../lib/fleet';
 import { activeTask, applyTask, onTask } from '../lib/tasks';
 import { diagnose, issueText } from '../lib/mc';
-import { ConfirmButton, copyText, fmtBytes, toast, val } from '../ui/bits';
+import { ConfirmButton, bring, copyText, fmtBytes, toast, val } from '../ui/bits';
 import { Icon } from '../ui/Icon';
 
 type Shared = components['schemas']['Shared'];
@@ -38,7 +38,8 @@ export function Diagnostics(props: { s: ServerDTO }) {
   });
   const [shared, setShared] = createSignal<Shared>();
   const [busy, setBusy] = createSignal(false);
-  const open = (n: string) => { setShared(); setName(n); };
+  let editor!: HTMLDivElement;
+  const open = (n: string) => { setShared(); setName(n); bring(editor); };
   async function share() {
     setBusy(true);
     const { data, error } = await api.POST('/api/servers/{id}/reports/share', { params: { path: { id: id() }, query: { name: name()! } } });
@@ -111,8 +112,8 @@ export function Diagnostics(props: { s: ServerDTO }) {
             <Show when={val(res) && !list().length}><p class="faint tree-empty">{kind() === 'crash' ? 'Aucun plantage : tant mieux.' : 'Aucun journal'}</p></Show>
           </div>
         </nav>
-        <div class="editor">
-          <Show when={name()} fallback={<div class="empty"><div class="display">Aucun rapport ouvert</div><div>Choisissez un rapport de plantage ou un journal à gauche.</div></div>}>
+        <div class="editor" ref={editor}>
+          <Show when={name()} fallback={<div class="empty"><div class="display">Aucun rapport ouvert</div><div>Choisissez un rapport de plantage ou un journal dans la liste.</div></div>}>
             <div class="editor-h"><Icon name="file" size="sm" /><span class="mono">{name()}</span>
               <div class="right row">
                 <Show when={text()}><span class="faint mono">{fmtBytes(text()!.size)}</span>

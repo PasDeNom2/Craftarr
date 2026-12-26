@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -422,6 +423,16 @@ type ContainerSummary struct {
 	Names  []string
 	State  string
 	Labels map[string]string
+	Ports  []PublishedPort
+}
+
+// PublishedPort : port de la machine relié à un conteneur en marche (0 : port non publié).
+type PublishedPort struct{ PublicPort int }
+
+// PortTaken : le démarrage a échoué parce qu'un port publié est déjà pris, ou réservé par Windows.
+func PortTaken(err error) bool {
+	return err != nil && slices.ContainsFunc([]string{"port is already allocated", "address already in use", "ports are not available",
+		"Only one usage of each socket address", "forbidden by its access permissions"}, func(s string) bool { return strings.Contains(err.Error(), s) })
 }
 
 // ListContainers liste tous les conteneurs (arrêtés compris) portant le label donné.

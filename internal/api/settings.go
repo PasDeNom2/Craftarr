@@ -145,6 +145,9 @@ func (s *Server) registerSettings() {
 		if b.Port != nil && *b.Port != sv.Port && !principal(ctx).admin() {
 			return nil, huma.Error403Forbidden("Seul un administrateur peut changer le port.")
 		}
+		if b.Port != nil && *b.Port != sv.Port && s.mgr.PortBusy(ctx, *b.Port) {
+			return nil, errPortBusy
+		}
 		set, unset := map[string]string{}, []string{}
 		for k, v := range b.Settings {
 			if strings.TrimSpace(v) == "" {

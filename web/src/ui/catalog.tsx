@@ -166,7 +166,7 @@ export function CatalogSearch(props: {
         <Show when={!loading() && !hits().length && !errors().length && (all() || !noKey())}>
           <div class="cat-none">
             <strong>Aucun résultat{debounced() ? ` pour « ${debounced()} »` : ''}</strong>
-            <span class="faint">{link() ? 'Ce lien ne mène à aucun projet de ce type dans le catalogue choisi.'
+            <span class="faint">{link() ? 'Ce lien ne mène à aucun projet de ce type dans le catalogue choisi, ou ce projet ne sert que dans le jeu.'
               : props.type === 'modpack' ? 'Essayez avec moins de mots, ou collez le lien de la page du modpack. Un modpack absent d’ici n’existe pas pour un serveur ou n’est pas publié sur ces catalogues.'
               : 'Seuls les projets compatibles avec la version et le loader du serveur sont proposés. Essayez avec moins de mots.'}</span>
             <Show when={!all() && props.onAll}><button class="btn sm" type="button" onClick={() => props.onAll!()}><Icon name="search" size="sm" />Chercher dans tous les catalogues</button></Show>

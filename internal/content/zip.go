@@ -192,6 +192,16 @@ func ZipNames(zipPath string) ([]string, error) {
 
 // ReadZipJSON décode un fichier JSON de l'archive (manifeste), sans extraire le reste.
 func ReadZipJSON(zipPath, name string, out any) error {
+	return readZip(zipPath, name, func(r io.Reader) error { return decodeJSON(r, out) })
+}
+
+// ReadZipFile lit un seul fichier de l'archive.
+func ReadZipFile(zipPath, name string) (b []byte, err error) {
+	err = readZip(zipPath, name, func(r io.Reader) (err error) { b, err = io.ReadAll(r); return err })
+	return b, err
+}
+
+func readZip(zipPath, name string, use func(io.Reader) error) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -204,7 +214,7 @@ func ReadZipJSON(zipPath, name string, out any) error {
 				return err
 			}
 			defer rc.Close()
-			return decodeJSON(io.LimitReader(rc, 64<<20), out)
+			return use(io.LimitReader(rc, 64<<20))
 		}
 	}
 	return fmt.Errorf("%s absent de l'archive", name)

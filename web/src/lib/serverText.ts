@@ -7,8 +7,8 @@ let exact: Map<string, string> | undefined;
 let loading: Promise<void> | undefined;
 const rules: Rule[] = [];
 
-/** Charge le dictionnaire (une fois) ; la première réponse de l'API l'attend. */
-export const ready = () => (loading ??= import('../i18n/server.en.json').then((m) => load(m.default)));
+/** Charge le dictionnaire (une fois) ; la première réponse de l'API l'attend. Un échec n'est pas gardé : l'appel suivant réessaie. */
+export const ready = () => (loading ??= import('../i18n/server.en.json').then((m) => load(m.default)).catch((e) => { loading = undefined; throw e; }));
 
 function load(dict: Record<string, string>) {
   const exact0 = new Map<string, string>();

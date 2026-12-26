@@ -190,6 +190,8 @@ func actionErr(err error) error {
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, servers.ErrNotRunning), errors.Is(err, servers.ErrNoPack):
 		return huma.Error409Conflict(err.Error())
+	case errors.Is(err, servers.ErrPortBusy):
+		return huma.Error409Conflict("Démarrage impossible : " + err.Error())
 	case errors.Is(err, servers.ErrNotFound):
 		return huma.Error404NotFound("Serveur introuvable.")
 	}
@@ -211,6 +213,28 @@ func actor(p *Principal) string {
 		return p.User.Username + " · clé " + p.Key.Name
 	}
 	return p.User.Username
+}
+
+var errPortBusy = huma.Error409Conflict("Ce port est déjà utilisé par un autre programme de la machine : choisissez-en un autre.")
+
+// create enregistre un serveur. Port 0 : le premier que personne n'utilise sur la machine.
+func (s *Server) create(ctx context.Context, sv *store.Server) (err error) {
+	if err := s.checkPorts(ctx, sv); err != nil {
+		return err
+	}
+	s.creating.Lock() // deux créations simultanées ne choisissent pas le même port
+	defer s.creating.Unlock()
+	if sv.Port == 0 {
+		if sv.Port, err = s.mgr.FreePort(ctx, 25565); err != nil {
+			return err
+		}
+	} else if s.mgr.PortBusy(ctx, sv.Port) {
+		return errPortBusy
+	}
+	if err = s.store.CreateServer(ctx, sv); errors.Is(err, store.ErrPortTaken) {
+		return huma.Error409Conflict("Ce port est déjà utilisé par un autre serveur.")
+	}
+	return err
 }
 
 // checkPorts refuse un port de jeu ou de module réservé par Craftarr (routeur).
@@ -314,12 +338,7 @@ func (s *Server) registerServers() {
 		if sv.Settings, err = servers.ValidateSettings(b.Settings); err != nil {
 			return nil, huma.Error422UnprocessableEntity(err.Error())
 		}
-		if err := s.checkPorts(ctx, sv); err != nil {
-			return nil, err
-		}
-		if err := s.store.CreateServer(ctx, sv); errors.Is(err, store.ErrPortTaken) {
-			return nil, huma.Error409Conflict("Ce port est déjà utilisé par un autre serveur.")
-		} else if err != nil {
+		if err := s.create(ctx, sv); err != nil {
 			return nil, err
 		}
 		s.mgr.Add(sv, b.Start)

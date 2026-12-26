@@ -20,7 +20,7 @@ type ModRef struct {
 
 const (
 	Client    = "client"    // mod fait pour le jeu, qui ne fonctionne pas sur un serveur
-	Missing   = "missing"   // Mods demandent Needs, absent ou dans une autre version
+	Missing   = "missing"   // Mods demandent Needs, absent ou dans une autre version ; Needs peut être le jeu ou le loader (Platform)
 	Conflict  = "conflict"  // Mods incompatibles entre eux
 	Duplicate = "duplicate" // le même mod dans plusieurs fichiers
 	Java      = "java"      // Mods demandent une version de Java plus récente
@@ -37,10 +37,18 @@ type Issue struct {
 	Java  int      `json:"java,omitempty" doc:"Version de Java demandée (kind : java)"`
 }
 
+// platforms : le jeu et les loaders, que des mods demandent comme un autre mod.
+var platforms = map[string]string{"minecraft": "Minecraft", "java": "Java", "fabricloader": "Fabric Loader", "quilt_loader": "Quilt Loader", "forge": "Forge", "neoforge": "NeoForge"}
+
+// Platform : nom du jeu ou du loader qui porte cet identifiant, vide pour un mod. Un mod qui en demande une autre version
+// n'est pas fait pour ce serveur.
+func Platform(id string) string { return platforms[strings.ToLower(id)] }
+
 type fault struct {
 	mod    ModRef
 	client bool
 	mixin  bool
+	coded  string // classe du jeu introuvable, sous le nom codé de Fabric : Settle dit ce qu'elle signifie
 }
 
 // Scanner lit la console d'un lancement ligne par ligne. Le zéro est prêt à l'emploi.
@@ -50,6 +58,9 @@ type Scanner struct {
 	optional bool   // liste des dépendances facultatives : sans conséquence
 	others   []Issue
 }
+
+// fabOf : ce que demande un mod Fabric, « mod 'Sodium' (sodium) », « 'Minecraft' (minecraft) » ou, s'il manque, « sodium ».
+const fabOf = ` of (?:(?:mod )?'(.+?)' \(([\w.-]+)\)|(?:mod )?([\w.-]+))`
 
 var (
 	section = regexp.MustCompile(`§.`)
@@ -61,17 +72,22 @@ var (
 	// une classe du jeu client demandée sur un serveur
 	clientRe = regexp.MustCompile(`for invalid dist DEDICATED_SERVER|in environment type SERVER|(?:NoClassDefFoundError|ClassNotFoundException): (?:net[./]minecraft[./]client[./]|com[./]mojang[./]blaze3d[./])`)
 
-	createRe   = regexp.MustCompile(`Failed to create mod instance\. ModID: ([\w.-]+)`)
-	blockRe    = regexp.MustCompile(`^-- (?:Mod loading issue for: |MOD )(\S+) --`)
-	modFileRe  = regexp.MustCompile(`^\s*Mod [Ff]ile: (.+\.jar)\s*$`)
-	failRe     = regexp.MustCompile(`(?:Failure message: |^\s*- |LoaderExceptionModCrash: Caught exception from )(.+?) \(([\w.-]+)\)(?: has failed to load| encountered an error|$)`)
+	// sur Fabric, les classes du jeu portent un nom codé : celles du client manquent tout autant, mais rien ne le dit
+	codedRe = regexp.MustCompile(`(?:NoClassDefFoundError|ClassNotFoundException): net[./]minecraft[./](class_\d+(?:\$class_\d+)*)`)
+
+	createRe  = regexp.MustCompile(`Failed to create mod instance\. ModID: ([\w.-]+)`)
+	blockRe   = regexp.MustCompile(`^-- (?:Mod loading issue for: |MOD )(\S+) --`)
+	modFileRe = regexp.MustCompile(`^\s*Mod [Ff]ile: (.+\.jar)\s*$`)
+	// « - BlueMap (5.16) » tout court : la liste des plugins de Paper, pas un échec
+	failRe     = regexp.MustCompile(`(?:Failure message: |^\s*- )(.+?) \(([\w.-]+)\) (?:has failed to load|has class loading errors|encountered an error)|LoaderExceptionModCrash: Caught exception from (.+?) \(([\w.-]+)\)`)
 	entryRe    = regexp.MustCompile(`Could not execute entrypoint stage '[^']*' due to errors, provided by '([^']+)'`)
 	mixinRe    = regexp.MustCompile(`Mixin apply (?:for mod ([\w.-]+) )?failed (\S+?)(?: from mod ([\w.-]+))?(?: ->|$|\s)`)
 	mandatory  = regexp.MustCompile(`(?i)Missing or unsupported (mandatory|optional) dependencies`)
 	forgeDepRe = regexp.MustCompile(`Mod ID: '([^']+)', Requested by: '([^']+)'`)
 	forgeDupRe = regexp.MustCompile(`Mod ID: '([^']+)' from mod files: (.+)$`)
-	fabDepRe   = regexp.MustCompile(`^\s*- Mod '(.+?)' \(([\w.-]+)\) .*?requires .+ of (?:mod '(.+?)' \(([\w.-]+)\)|(?:mod )?([\w.-]+)), (?:which is missing|which is disabled|but )`)
-	fabBreakRe = regexp.MustCompile(`^\s*- Mod '(.+?)' \(([\w.-]+)\) .*?is incompatible with .+ of (?:mod '(.+?)' \(([\w.-]+)\)|(?:mod )?([\w.-]+))`)
+	fabDepRe   = regexp.MustCompile(`^\s*- Mod '(.+?)' \(([\w.-]+)\) .*?requires (.+)` + fabOf + `, (?:which is missing|which is disabled|but )`)
+	fabBreakRe = regexp.MustCompile(`^\s*- Mod '(.+?)' \(([\w.-]+)\) .*?is incompatible with (.+)` + fabOf)
+	digits     = regexp.MustCompile(`\d+`)
 	javaRe     = regexp.MustCompile(`UnsupportedClassVersionError: (\S+) has been compiled by .*?class file version (\d+)`)
 )
 
@@ -140,7 +156,7 @@ func (s *Scanner) Line(l string) bool {
 		return true
 	}
 	if m := failRe.FindStringSubmatch(l); m != nil {
-		s.cur = s.fault(m[2], m[1])
+		s.cur = s.fault(m[2]+m[4], m[1]+m[3])
 		return true
 	}
 	if m := mixinRe.FindStringSubmatch(l); m != nil {
@@ -168,7 +184,7 @@ func (s *Scanner) Line(l string) bool {
 		if s.optional {
 			return false
 		}
-		s.add(Issue{Kind: Missing, Mods: []ModRef{{ID: m[2]}}, Needs: []ModRef{{ID: m[1]}}})
+		s.add(Issue{Kind: Missing, Mods: []ModRef{{ID: m[2]}}, Needs: []ModRef{{ID: m[1], Name: Platform(m[1])}}})
 		return true
 	}
 	if m := forgeDupRe.FindStringSubmatch(l); m != nil {
@@ -184,10 +200,17 @@ func (s *Scanner) Line(l string) bool {
 		if m == nil {
 			continue
 		}
-		by, other := ModRef{ID: m[2], Name: m[1]}, ModRef{ID: m[4] + m[5], Name: m[3]}
-		if kind == Missing {
+		by, other := ModRef{ID: m[2], Name: m[1]}, ModRef{ID: m[5] + m[6], Name: m[4]}
+		if p := Platform(other.ID); p != "" {
+			other.Name = p // Java s'annonce sous le nom de sa machine virtuelle
+		}
+		switch {
+		case kind == Missing && other.ID == "java":
+			v, _ := strconv.Atoi(digits.FindString(m[3]))
+			s.add(Issue{Kind: Java, Java: v, Mods: []ModRef{by}})
+		case kind == Missing || Platform(other.ID) != "":
 			s.add(Issue{Kind: Missing, Mods: []ModRef{by}, Needs: []ModRef{other}})
-		} else {
+		default:
 			s.add(Issue{Kind: Conflict, Mods: []ModRef{by, other}})
 		}
 		return true
@@ -216,7 +239,27 @@ func (s *Scanner) Line(l string) bool {
 		s.cur.client = true
 		return true
 	}
+	if m := codedRe.FindStringSubmatch(l); m != nil && s.cur.coded == "" {
+		s.cur.coded = "net/minecraft/" + m[1]
+	}
 	return false
+}
+
+// Settle tranche le cas des classes au nom codé (« net/minecraft/class_310 ») introuvables. Si cette version de Minecraft
+// les connaît, elles n'existent que dans le jeu ; sinon, le mod est fait pour une autre version. ok est faux dans le doute.
+func (s *Scanner) Settle(knows func(class string) (known, ok bool)) {
+	s.faults = slices.DeleteFunc(s.faults, func(f *fault) bool {
+		if f.client || f.coded == "" {
+			return false
+		}
+		known, ok := knows(f.coded)
+		f.client = ok && known
+		if !ok || known {
+			return false
+		}
+		s.add(Issue{Kind: Missing, Mods: []ModRef{f.mod}, Needs: []ModRef{{ID: "minecraft", Name: Platform("minecraft")}}})
+		return true
+	})
 }
 
 // Issues : les problèmes trouvés, le plus parlant d'abord.
@@ -239,8 +282,14 @@ func (s *Scanner) Issues() []Issue {
 		i.Mods, i.Needs = slices.Clone(i.Mods), slices.Clone(i.Needs)
 		out = append(out, i)
 	}
+	// un mod dont on connaît déjà la raison n'est pas redit « en échec »
+	said := func(m ModRef) bool {
+		return m.ID != "" && slices.ContainsFunc(s.others, func(i Issue) bool {
+			return slices.ContainsFunc(i.Mods, func(x ModRef) bool { return strings.EqualFold(x.ID, m.ID) })
+		})
+	}
 	for _, k := range []string{Mixin, Failed} {
-		if m := by[k]; m != nil {
+		if m := slices.DeleteFunc(by[k], said); len(m) > 0 {
 			out = append(out, Issue{Kind: k, Mods: m})
 		}
 	}

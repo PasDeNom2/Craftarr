@@ -158,7 +158,7 @@ function RestorePanel(props: { s: ServerDTO; b: Backup; onDone: () => void }) {
     const { data, error } = await api.POST('/api/servers/{id}/backups/{backup}/restore', {
       params: { path: { id: props.s.id, backup: props.b.id } }, body: { worldOnly: world() },
     });
-    if (error) return toast(problemMessage(error), true);
+    if (error) return toast(problemMessage(error), true), false;
     applyTask(data);
     props.onDone();
   }
@@ -176,7 +176,7 @@ function RestorePanel(props: { s: ServerDTO; b: Backup; onDone: () => void }) {
             : 'Tout le dossier du serveur revient à son état du ' + when(props.b.createdAt) + ', modpack et mods compris.'}
         {' '}L’état actuel est sauvegardé d’abord{isUp(props.s.status) ? ' ; le serveur est arrêté le temps de l’échange, puis relancé' : ''}.
       </p>
-      <Slide label="Glisser pour restaurer" done="Restauration lancée" disabled={busy()} onConfirm={() => void restore()} />
+      <Slide label="Glisser pour restaurer" done="Restauration lancée" disabled={busy()} onConfirm={restore} />
     </div>
   );
 }

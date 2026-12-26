@@ -26,9 +26,9 @@ export function AuthPage(props: { mode: 'login' | 'setup' }) {
   onCleanup(() => clearTimeout(timer));
   async function resume(retry = false) {
     setError('');
-    const res = await api.POST('/api/setup/import', { body: { code: first().trim(), retry } }).catch(() => undefined);
-    if (res?.error) return setError(problemMessage(res.error));
-    if (res?.data) setJob(res.data);
+    const res = await api.POST('/api/setup/import', { body: { code: first().trim(), retry } });
+    if (res.error && (res.response.status !== 503 || job()?.state !== 'running')) return setError(problemMessage(res.error)); // coupure en cours de route : on redemande
+    if (res.data) setJob(res.data);
     if (job()?.state === 'running') timer = window.setTimeout(() => void resume(), 1500);
   }
   /** Craftarr redémarre après la reprise : la page de connexion s'ouvre dès qu'il répond. */
@@ -107,7 +107,7 @@ export function AuthPage(props: { mode: 'login' | 'setup' }) {
       <form class="auth-card panel" onSubmit={submit} novalidate>
         <div class="auth-head">
           <BrandMark />
-          <h1 class="display">{setup() ? 'Bienvenue sur Craftarr' : ticket() ? 'Vérification' : 'Connexion'}</h1>
+          <h1 class="display">{setup() ? 'Bienvenue sur Craftarr' : ticket() ? 'Vérification' : 'Se connecter'}</h1>
           <p class="muted">
             {setup()
               ? 'Créez le compte administrateur de cette instance. Il pourra ensuite inviter d’autres personnes.'
